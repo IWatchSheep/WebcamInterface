@@ -1,0 +1,209 @@
+#pragma once
+
+// Fake cameras and fake sources for the runtime and C interface tests. Nothing here uses a device.
+
+#include "backend_test_support.hpp"
+#include "capture_runtime.hpp"
+#include "webcam_capture_source.hpp"
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace backend_test {
+
+// Lets a thread hang until the test releases it.
+class Hold {
+public:
+    void wait() {
+        std::unique_lock lock(gate_);
+        entered_ = true;
+        changed_.notify_all();
+        changed_.wait(lock, [this]() { return released_; });
+    }
+    void release() {
+        std::lock_guard lock(gate_);
+        released_ = true;
+        changed_.notify_all();
+    }
+    [[nodiscard]] bool entered() {
+        std::lock_guard lock(gate_);
+        return entered_;
+    }
+
+private:
+    std::mutex gate_;
+    std::condition_variable changed_;
+    bool entered_{};
+    bool released_{};
+};
+
+enum class Stage { none, listing, opening, reading, flushing, releasing, closing, shutting_down };
+
+struct CameraScript {
+    std::atomic<Stage> hang_at{Stage::none};
+    Hold hold;
+    std::atomic<bool> available{true};
+    std::atomic<bool> listing_cleanup_fails{};
+    std::atomic<std::int32_t> listing_error{};
+    std::atomic<std::int32_t> opening_error{};
+    std::atomic<std::int32_t> reading_error{};
+    std::atomic<int> frames{3};
+    std::string name{"Fake camera"};
+
+    void reach(Stage stage) {
+        if (hang_at.load() == stage) {
+            hold.wait();
+        }
+    }
+};
+
+class ScriptedSession final : public NativeCaptureSession {
+public:
+    explicit ScriptedSession(std::shared_ptr<CameraScript> script) : script_(std::move(script)) {}
+
+    NativeStatus initialize(
+        std::shared_ptr<CaptureCallbacks> callbacks, const std::function<bool()>&) override {
+        script_->reach(Stage::opening);
+        if (const auto code = script_->opening_error.load(); code != 0) {
+            return NativeStatus::failure(code, "Injected opening failure.");
+        }
+        callbacks_ = std::move(callbacks);
+        created_ = true;
+        return NativeStatus::success();
+    }
+    [[nodiscard]] std::uint32_t video_stream_index() const noexcept override { return 0; }
+    [[nodiscard]] std::optional<MonotonicClock::duration> nominal_frame_period() const noexcept override {
+        return std::nullopt;
+    }
+    std::int32_t read_sample() noexcept override {
+        script_->reach(Stage::reading);
+        const auto now = MonotonicClock::now();
+        if (const auto code = script_->reading_error.load(); code != 0) {
+            callbacks_->begin_read(code, 0, 0, false, now).complete_read({code, 0, 0, now, {}, {}});
+        } else if (sent_ < script_->frames.load()) {
+            ++sent_;
+            const auto value = static_cast<std::byte>(sent_);
+            callbacks_->begin_read(0, 0, 0, true, now).complete_read(
+                {0, 0, 0, now, RgbaFrame{1, 1, {value, value, value, std::byte{0xFF}}}, {}});
+        }
+        return 0; // Otherwise the read stays open until the flush.
+    }
+    std::int32_t flush() noexcept override {
+        script_->reach(Stage::flushing);
+        callbacks_->begin_flush().complete_flush(kAllStreams);
+        return 0;
+    }
+    NativeStatus revalidate_current_media_type() override { return NativeStatus::success(); }
+    [[nodiscard]] bool reader_was_created() const noexcept override { return created_; }
+    void release_reader_and_callback_references() noexcept override { script_->reach(Stage::releasing); }
+    [[nodiscard]] bool source_was_created() const noexcept override { return created_; }
+    NativeStatus shutdown_source_once() noexcept override {
+        script_->reach(Stage::closing);
+        return NativeStatus::success();
+    }
+    NativeStatus finish_media_foundation() noexcept override {
+        script_->reach(Stage::shutting_down);
+        return NativeStatus::success();
+    }
+    [[nodiscard]] bool owner_must_remain_alive() const noexcept override { return false; }
+
+private:
+    std::shared_ptr<CameraScript> script_;
+    std::shared_ptr<CaptureCallbacks> callbacks_;
+    bool created_{};
+    int sent_{};
+};
+
+class ScriptedPlatform final : public BackendPlatform {
+public:
+    explicit ScriptedPlatform(std::shared_ptr<CameraScript> script) : script_(std::move(script)) {}
+
+    [[nodiscard]] NativeStatus availability() const noexcept override {
+        NativeStatus status;
+        status.succeeded = script_->available.load();
+        return status;
+    }
+    BackendResult<std::vector<NativeDevice>> enumerate_video_devices() override {
+        script_->reach(Stage::listing);
+        if (script_->listing_cleanup_fails.load()) {
+            return {std::nullopt, NativeStatus::cleanup_pending(-5, "Injected MFShutdown failure.")};
+        }
+        if (const auto code = script_->listing_error.load(); code != 0) {
+            return {std::nullopt, NativeStatus::failure(code, "Injected listing failure.")};
+        }
+        return {std::vector{NativeDevice{script_->name, L"one"}, NativeDevice{script_->name, L"two"}},
+            NativeStatus::success()};
+    }
+    [[nodiscard]] std::unique_ptr<NativeCaptureSession> create_session(
+        const NativeDevice&, const CaptureOptions&, NativeStatus& status) override {
+        status = NativeStatus::success();
+        return std::make_unique<ScriptedSession>(script_);
+    }
+
+private:
+    std::shared_ptr<CameraScript> script_;
+};
+
+// Real services over the scripted camera and the real test pattern.
+inline RuntimeConfig scripted_config(std::shared_ptr<CameraScript> script) {
+    RuntimeConfig config;
+    config.make_source = [script](SourceKind kind) {
+        return kind == SourceKind::camera
+            ? make_service_source(kind, std::make_shared<ScriptedPlatform>(script))
+            : make_test_pattern_source();
+    };
+    config.pin_module = []() { return 0; };
+    config.start_thread = [](std::function<void()> work) { std::thread(std::move(work)).detach(); };
+    return config;
+}
+
+// Like the real one, a test runtime is never destroyed, because its cleanup thread keeps using it.
+inline CaptureRuntime& new_runtime(RuntimeConfig config) { return *new CaptureRuntime(std::move(config)); }
+
+inline Capture* new_capture(CaptureRuntime& runtime) {
+    Capture* result{};
+    CHECK(runtime.create(result));
+    CHECK(result != nullptr);
+    return result;
+}
+
+inline RuntimeCatalog list(Capture& capture, bool cameras) {
+    std::uint64_t id{};
+    const auto accepted = capture.enumerate(cameras, id);
+    CHECK(accepted);
+    wait_until([&capture]() { return capture.catalog().state != SourceCatalogState::in_progress; },
+        "Listing did not finish.");
+    auto result = capture.catalog();
+    CHECK_EQ(result.catalog_id, id);
+    return result;
+}
+
+inline std::int64_t start(Capture& capture, const RuntimeCatalog& catalog, std::size_t index) {
+    std::int64_t session{};
+    const auto accepted = capture.start(catalog.catalog_id, catalog.devices.at(index).device_id, {}, session);
+    CHECK(accepted);
+    return session;
+}
+
+inline void stop_and_wait(Capture& capture) {
+    capture.stop();
+    wait_until([&capture]() { return capture.finished(); }, "The capture did not finish.");
+}
+
+inline std::unique_ptr<HeldFrame> wait_for_frame(Capture& capture) {
+    std::unique_ptr<HeldFrame> frame;
+    wait_until([&]() {
+        frame = std::move(capture.take_latest().frame);
+        return frame != nullptr;
+    }, "No frame arrived.");
+    return frame;
+}
+
+} // namespace backend_test

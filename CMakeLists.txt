@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(webcam_interface VERSION 0.2.0 LANGUAGES CXX)
+project(webcam_interface VERSION 0.3.0 LANGUAGES C CXX)
 
 include(CTest)
 
@@ -75,6 +75,54 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
     else()
         target_compile_options(webcam_windows_backend PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
+
+    # Everything behind the C interface, kept static so tests can use fake cameras.
+    add_library(webcam_capture_runtime STATIC
+        src/capture_runtime.cpp
+        src/webcam_capture_source.cpp
+    )
+    target_include_directories(webcam_capture_runtime PUBLIC src)
+    target_link_libraries(webcam_capture_runtime PUBLIC webcam_windows_backend)
+    set_target_properties(webcam_capture_runtime PROPERTIES CXX_EXTENSIONS OFF)
+
+    add_library(webcam_interface SHARED
+        src/capture_api.cpp
+        src/module_lifetime.cpp
+    )
+    target_compile_definitions(webcam_interface PRIVATE WEBCAM_INTERFACE_EXPORTS)
+    target_include_directories(webcam_interface PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+    )
+    target_link_libraries(webcam_interface PRIVATE webcam_capture_runtime)
+    set_target_properties(webcam_interface PROPERTIES CXX_EXTENSIONS OFF)
+
+    # Uses only the C interface, like any other program would.
+    add_executable(capture_probe tools/capture_probe.cpp)
+    target_link_libraries(capture_probe PRIVATE webcam_interface)
+    target_compile_features(capture_probe PRIVATE cxx_std_20)
+    set_target_properties(capture_probe PROPERTIES CXX_EXTENSIONS OFF)
+
+    foreach(target IN ITEMS webcam_capture_runtime webcam_interface capture_probe)
+        if(MSVC)
+            target_compile_options(${target} PRIVATE /W4 /WX /permissive- /EHsc)
+        else()
+            target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        endif()
+    endforeach()
+
+    install(TARGETS webcam_interface
+        RUNTIME DESTINATION bin
+        ARCHIVE DESTINATION lib
+        LIBRARY DESTINATION lib
+    )
+    install(TARGETS capture_probe RUNTIME DESTINATION bin)
+    install(FILES
+        include/webcam_interface/capture_api.h
+        include/webcam_interface/export.h
+        DESTINATION include/webcam_interface
+    )
+    install(FILES LICENSE DESTINATION .)
 
     if(BUILD_TESTING)
         find_package(Threads REQUIRED)
@@ -173,6 +221,66 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
             FILE.AmbiguousScan
         )
         target_link_libraries(webcam_media_file_tests PRIVATE Mf Mfreadwrite Windowscodecs)
+
+        webcam_add_backend_tests(webcam_capture_source_tests
+            tests/capture_source_tests.cpp
+            SOURCE.PatternSessions
+            SOURCE.JoinedList
+            SOURCE.Selections
+            SOURCE.Errors
+            RUNTIME.CameraPermit
+            RUNTIME.PermitRace
+            RUNTIME.HeldFrames
+            RUNTIME.FrameCounts
+            RUNTIME.GivingUp
+            RUNTIME.LimitsAndStartup
+            RUNTIME.ParallelCalls
+            EXIT.Listing
+            EXIT.Opening
+            EXIT.Flushing
+            EXIT.Releasing
+            EXIT.Closing
+        )
+        target_link_libraries(webcam_capture_source_tests PRIVATE webcam_capture_runtime)
+
+        # Links the C interface in statically, with a fake camera behind it.
+        webcam_add_backend_tests(webcam_capture_api_tests
+            tests/capture_api_tests.cpp
+            API.Session
+            API.InvalidInputs
+            API.Options
+            API.Text
+            API.BusyAndRetire
+            API.AllocationFailures
+        )
+        set_tests_properties(API.AllocationFailures PROPERTIES SKIP_REGULAR_EXPRESSION "\\[SKIP\\]")
+        target_sources(webcam_capture_api_tests PRIVATE src/capture_api.cpp)
+        target_compile_definitions(webcam_capture_api_tests PRIVATE WEBCAM_INTERFACE_STATIC)
+        target_link_libraries(webcam_capture_api_tests PRIVATE webcam_capture_runtime)
+
+        # A real C program with the real DLL.
+        add_executable(webcam_capture_dll_tests tests/capture_dll_tests.c)
+        target_compile_features(webcam_capture_dll_tests PRIVATE c_std_11)
+        target_link_libraries(webcam_capture_dll_tests PRIVATE webcam_interface)
+        if(MSVC)
+            target_compile_options(webcam_capture_dll_tests PRIVATE /W4 /WX)
+        else()
+            target_compile_options(webcam_capture_dll_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        endif()
+        add_test(NAME DLL.CProgram COMMAND webcam_capture_dll_tests)
+        add_test(NAME DLL.Probe COMMAND capture_probe --seconds 1)
+        add_test(NAME DLL.ProbeWithoutDevice COMMAND capture_probe --device 99)
+        set_tests_properties(DLL.ProbeWithoutDevice PROPERTIES
+            PASS_REGULAR_EXPRESSION "There is no device 99")
+        set_tests_properties(DLL.CProgram DLL.Probe DLL.ProbeWithoutDevice PROPERTIES TIMEOUT 40)
+        if(MSVC)
+            cmake_path(GET CMAKE_LINKER PARENT_PATH linker_folder)
+            add_test(NAME DLL.ExportsAndDependencies COMMAND ${CMAKE_COMMAND}
+                "-DDUMPBIN=${linker_folder}/dumpbin.exe"
+                "-DDLL=$<TARGET_FILE:webcam_interface>"
+                "-DHEADER=${CMAKE_CURRENT_SOURCE_DIR}/include/webcam_interface/capture_api.h"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_dll.cmake")
+        endif()
     endif()
 endif()
 
