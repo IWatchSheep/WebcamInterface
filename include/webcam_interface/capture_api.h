@@ -302,7 +302,8 @@ WC_API wc_result WC_CALL wc_start(
     wc_capture* capture, const wc_selection* selection, const wc_options* options,
     int64_t* out_session_id, wc_error* error);
 /* Asks to stop. No new frame can be taken once this returns. Frames already taken stay valid.
- * The camera is off when cleanup_confirmed is 1. WC_OK when nothing is running. */
+ * The camera is off when cleanup_confirmed is 1. A new start is possible a moment later, when the
+ * state is also WC_STATE_IDLE or WC_STATE_ERROR. WC_OK when nothing is running. */
 WC_API wc_result WC_CALL wc_stop(wc_capture* capture, wc_error* error);
 WC_API wc_result WC_CALL wc_get_status(
     wc_capture* capture, wc_status* out_status, wc_error* error);

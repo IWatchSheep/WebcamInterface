@@ -406,8 +406,11 @@ void test_allocation_failures() {
         each_allocation([&]() { return wc_start(capture, &selection, nullptr, nullptr, &error); },
             [&](wc_result) {
                 CHECK_EQ(wc_stop(capture, nullptr), WC_OK);
-                wait_until([&]() { return status_of(capture).cleanup_confirmed == 1; }, "It did not stop.");
-                std::this_thread::sleep_for(5ms);
+                wait_until([&]() {
+                    const auto now = status_of(capture);
+                    return now.cleanup_confirmed == 1 &&
+                        (now.state == WC_STATE_IDLE || now.state == WC_STATE_ERROR);
+                }, "It did not stop.");
             });
         each_allocation([&]() { return wc_get_status(capture, &status, &error); }, nothing);
         wc_frame_release(wait_for_frame(capture));

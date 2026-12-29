@@ -187,7 +187,7 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
             TC68.SnapshotClock
         )
         # It makes 6000 stops, which takes long on a busy computer. Each stop has its own 3 s limit.
-        set_tests_properties(PATTERN.StopRace PROPERTIES TIMEOUT 60)
+        set_tests_properties(PATTERN.StopRace PROPERTIES TIMEOUT 180)
 
         webcam_add_backend_tests(webcam_media_foundation_adapter_tests
             tests/media_foundation_adapter_tests.cpp

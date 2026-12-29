@@ -235,7 +235,8 @@ Outcome play(const Bytes& avi, const CaptureOptions& options) {
     static_cast<void>(service.stop(*started.value));
     wait_until([&]() {
         outcome.final = service.snapshot();
-        return outcome.final.cleanup_confirmed;
+        // The final state follows a moment after the cleanup is confirmed.
+        return outcome.final.cleanup_confirmed && outcome.final.state != CaptureState::stopping;
     }, "The file session did not clean up.");
     service.destroy();
     return outcome;
