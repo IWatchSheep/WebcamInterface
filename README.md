@@ -82,7 +82,9 @@ int main() {
 }
 ```
 
-Destroying a `CaptureService` waits until Windows has released the camera, so do not do it on a thread that must stay responsive.
+`stop()` only asks the capture to stop. It has finished when `snapshot()` reports `cleanup_confirmed`.
+
+The example is fine for the test pattern. With a real camera, destroying a `CaptureService` waits until Windows has released the camera, and if a driver never responds, it waits forever. Do not destroy one on a thread that must stay responsive. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#if-you-build-a-dll-around-this-library).
 
 ## If there is no picture
 

@@ -47,11 +47,13 @@ cmake --build build-portable --config Release --parallel
 ctest --test-dir build-portable -C Release -j 3 --output-on-failure
 ```
 
+Known issue with other compilers: an optimised GCC build reports `-Wmismatched-new-delete` in `tests/yuv_convert_tests.cpp`, where the tests replace `new` and `delete` on purpose. Warnings count as errors, so that test does not build there without allowing this one warning. Visual Studio is not affected.
+
 ## If you build a DLL around this library
 
 The old Godot extension handled two things that a new DLL wrapper must handle too. See `extension/` at commit `35eced4`.
 
-- **Late callbacks.** Windows can call back after a capture was stopped. The extension kept its DLL loaded until the process ended, so a late callback never ran freed code.
+- **Late callbacks.** Windows can call back after a capture was stopped. The backend keeps its DLL loaded once it opens a real camera, but not for the test pattern or while listing cameras. The extension kept its DLL loaded from the start, before any thread ran.
 - **Slow cleanup.** Destroying a `CaptureService` can wait for Windows. The extension set stopped services aside, waited up to 5 seconds for them on exit, and left any unfinished one alive.
 
 ## Tested with
