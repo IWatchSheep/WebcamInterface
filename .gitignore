@@ -25,10 +25,3 @@ Testing/
 *.key
 *.p12
 *.pfx
-
-# Pinned dependency source, fetched separately (see README.md)
-/third_party/
-
-# Godot import cache and built extension
-/godot/.godot/
-/godot/addons/webcam_interface/bin/

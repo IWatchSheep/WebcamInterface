@@ -1,32 +1,24 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(godot_webcam_interface_core VERSION 0.1.0 LANGUAGES CXX)
+project(webcam_interface VERSION 0.2.0 LANGUAGES CXX)
 
 include(CTest)
 
-option(WEBCAM_BUILD_WINDOWS_BACKEND "Build the opt-in Windows Media Foundation backend" OFF)
-option(WEBCAM_BUILD_GODOT_EXTENSION "Build the opt-in Godot 4.8 extension (needs the backend)" OFF)
-set(WEBCAM_GODOT_CPP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/godot-cpp" CACHE PATH
-    "Checkout of the pinned godot-cpp revision")
+option(WEBCAM_BUILD_WINDOWS_BACKEND "Build the Windows Media Foundation backend" ${WIN32})
 
-if(WEBCAM_BUILD_GODOT_EXTENSION)
-    if(NOT WEBCAM_BUILD_WINDOWS_BACKEND)
-        message(FATAL_ERROR "WEBCAM_BUILD_GODOT_EXTENSION requires WEBCAM_BUILD_WINDOWS_BACKEND.")
-    endif()
-    if(NOT EXISTS "${WEBCAM_GODOT_CPP_DIR}/CMakeLists.txt")
-        message(FATAL_ERROR "godot-cpp was not found. See README.md for the pinned revision.")
-    endif()
-    set(GODOTCPP_API_VERSION "4.8" CACHE STRING "Godot API version")
-    set(GODOTCPP_TARGET "template_debug" CACHE STRING "godot-cpp target")
-    set(GODOTCPP_BUILD_PROFILE "${CMAKE_CURRENT_SOURCE_DIR}/extension/build_profile.json" CACHE PATH
-        "Godot classes to bind")
-    # The backend uses exceptions internally, and all linked code must agree on that.
-    set(GODOTCPP_DISABLE_EXCEPTIONS OFF CACHE BOOL "Disable exceptions in godot-cpp")
-    # godot-cpp also selects the static C++ runtime here, before the project's own targets.
-    add_subdirectory("${WEBCAM_GODOT_CPP_DIR}" godot-cpp EXCLUDE_FROM_ALL)
+# One C++ runtime for every target: /MD, or /MDd in Debug.
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 endif()
 
-add_library(webcam_core
+if(WEBCAM_BUILD_WINDOWS_BACKEND)
+    if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        message(FATAL_ERROR "WEBCAM_BUILD_WINDOWS_BACKEND requires 64-bit Windows.")
+    endif()
+endif()
+
+# Always static: these are internal C++ types, so BUILD_SHARED_LIBS must not export them.
+add_library(webcam_core STATIC
     src/frame.cpp
     src/freshness.cpp
     src/latest_frame_mailbox.cpp
@@ -46,7 +38,7 @@ else()
     target_compile_options(webcam_core PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
-add_library(webcam_color
+add_library(webcam_color STATIC
     src/capture_mode.cpp
     src/color_format.cpp
     src/yuv_convert.cpp
@@ -61,11 +53,7 @@ else()
 endif()
 
 if(WEBCAM_BUILD_WINDOWS_BACKEND)
-    if(NOT WIN32)
-        message(FATAL_ERROR "WEBCAM_BUILD_WINDOWS_BACKEND requires Windows.")
-    endif()
-
-    add_library(webcam_windows_backend
+    add_library(webcam_windows_backend STATIC
         src/media_foundation_format.cpp
         src/preview_platform.cpp
         src/windows_backend.cpp
@@ -86,23 +74,6 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
         target_compile_options(webcam_windows_backend PRIVATE /W4 /WX /permissive- /EHsc)
     else()
         target_compile_options(webcam_windows_backend PRIVATE -Wall -Wextra -Wpedantic -Werror)
-    endif()
-
-    if(WEBCAM_BUILD_GODOT_EXTENSION)
-        add_library(webcam_godot SHARED
-            extension/module_pin.cpp
-            extension/register_types.cpp
-            extension/webcam_capture.cpp
-        )
-        target_link_libraries(webcam_godot PRIVATE webcam_windows_backend godot::cpp)
-        target_compile_features(webcam_godot PRIVATE cxx_std_20)
-        target_compile_options(webcam_godot PRIVATE /EHsc)
-        set_target_properties(webcam_godot PROPERTIES
-            CXX_EXTENSIONS OFF
-            OUTPUT_NAME webcam_interface
-            RUNTIME_OUTPUT_DIRECTORY
-                "$<1:${CMAKE_CURRENT_SOURCE_DIR}/godot/addons/webcam_interface/bin>"
-        )
     endif()
 
     if(BUILD_TESTING)
