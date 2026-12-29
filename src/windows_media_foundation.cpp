@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -1022,8 +1023,11 @@ private:
 class SystemMediaFoundationApi final : public MediaFoundationApi {
 public:
     [[nodiscard]] MediaFoundationProcessState& process_state() noexcept override {
-        static MediaFoundationProcessState state;
-        return state;
+        // Never destroyed, because a stuck worker may still hold its gate when the process ends.
+        // Static storage needs no allocation, so nothing can throw here.
+        alignas(MediaFoundationProcessState) static std::byte storage[sizeof(MediaFoundationProcessState)];
+        static auto* const state = ::new (static_cast<void*>(storage)) MediaFoundationProcessState;
+        return *state;
     }
     HRESULT co_initialize() noexcept override {
         return CoInitializeEx(nullptr, COINIT_MULTITHREADED);

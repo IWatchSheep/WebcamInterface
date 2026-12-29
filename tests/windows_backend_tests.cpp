@@ -1266,6 +1266,25 @@ void test_enumeration_failure_and_destruction() {
     CHECK(waited);
 }
 
+// A failed listing does not advance the generation, so the old token must be refused anyway.
+void test_old_token_after_failed_listing() {
+    auto state = std::make_shared<FakeBehavior>();
+    TestService service(std::make_shared<FakePlatform>(state));
+    const auto old_token = enumerate_devices(service).devices.front().token;
+    state->fail_catalog = true;
+    CHECK(enumerate_devices(service).state == CatalogState::failed);
+    const auto refused = service.start(old_token);
+    CHECK(!refused);
+    CHECK(refused.status.message == "Camera selection is stale.");
+    state->fail_catalog = false;
+    const auto new_token = enumerate_devices(service).devices.front().token;
+    CHECK(!service.start(old_token));
+    const auto started = service.start(new_token);
+    CHECK(started);
+    CHECK(service.stop(*started.value).succeeded);
+    wait_for_state(service, CaptureState::idle, "The new token did not work.");
+}
+
 void test_preview_platform() {
     auto state = std::make_shared<FakeBehavior>();
     state->throw_catalog = true; // Any camera enumeration would be reported as a failure.
@@ -1491,6 +1510,7 @@ int main(int argc, char** argv) {
         TestCase{"TC77.ExceptionsAndRetry", test_exceptions_clean_up_and_allow_retry},
         TestCase{"TC64.AsynchronousEnumeration", test_enumeration_is_asynchronous},
         TestCase{"TC64.EnumerationFailureAndDestruction", test_enumeration_failure_and_destruction},
+        TestCase{"TC64.OldTokenAfterFailedListing", test_old_token_after_failed_listing},
         TestCase{"PATTERN.PreviewPlatform", test_preview_platform},
         TestCase{"PATTERN.WithoutCameras", test_pattern_without_cameras},
         TestCase{"PATTERN.StopRace", test_pattern_stop_race},

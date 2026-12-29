@@ -518,8 +518,9 @@ struct CaptureService::Impl {
         if (active) {
             return {std::nullopt, NativeStatus::failure(kInvalidArgument, "Capture service is busy.")};
         }
-        if (token.generation == 0 || token.generation != catalog_generation ||
-            token.ordinal >= devices.size()) {
+        // After a failed listing the generation is still the old one, so the state counts too.
+        if (catalog.state != CatalogState::ready || token.generation == 0 ||
+            token.generation != catalog_generation || token.ordinal >= devices.size()) {
             return {std::nullopt, NativeStatus::failure(kInvalidArgument, "Camera selection is stale.")};
         }
         auto availability =

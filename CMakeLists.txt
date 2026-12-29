@@ -132,11 +132,15 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
             TC77.ExceptionsAndRetry
             TC64.AsynchronousEnumeration
             TC64.EnumerationFailureAndDestruction
+            TC64.OldTokenAfterFailedListing
             PATTERN.PreviewPlatform
             PATTERN.WithoutCameras
             PATTERN.StopRace
             TC68.SnapshotClock
         )
+        # It makes 6000 stops, which takes long on a busy computer. Each stop has its own 3 s limit.
+        set_tests_properties(PATTERN.StopRace PROPERTIES TIMEOUT 60)
+
         webcam_add_backend_tests(webcam_media_foundation_adapter_tests
             tests/media_foundation_adapter_tests.cpp
             MF.TC64.EnumerationOwnership
