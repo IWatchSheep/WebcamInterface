@@ -1,10 +1,11 @@
 # Webcam Interface for Windows
 
-A C++20 library that reads live webcam video on Windows. It does not depend on any game engine.
+A library that reads live webcam video on Windows. It is written in C++20 and offers a plain C interface in one DLL, so C, C++ and most other languages can use it. It does not depend on any game engine.
 
 - Lists your cameras and starts or stops the one you choose
 - Reads YUY2, NV12, MJPEG and RGB32 video through Windows Media Foundation
 - Gives you plain RGBA pictures, always the newest one
+- Never makes your program wait for a camera
 - Recovers when a camera is unplugged, so you can plug it back in and start again
 - Has a built-in test pattern, so you can try it without a camera
 
@@ -28,78 +29,107 @@ ctest --test-dir build -C Release -j 3 --output-on-failure
 
 The tests never list or open a real camera. For an older Visual Studio, change the `-G` name; CMake 3.20 is then enough.
 
-## Use it in your own program
+## Try it
 
-In your `CMakeLists.txt`:
+This shows the built-in test pattern for 3 seconds and prints its size and speed. It does not use a camera:
 
-```cmake
-add_subdirectory(path/to/this/repository webcam_interface)
-target_link_libraries(your_program PRIVATE webcam_windows_backend)
+```powershell
+build\Release\capture_probe.exe
 ```
 
-This example runs the test pattern for a moment and prints the size of each picture:
+To try a camera, list the devices first, then choose one by its number:
 
-```cpp
-#include "webcam_interface/preview_platform.hpp"
+```powershell
+build\Release\capture_probe.exe --cameras --list
+build\Release\capture_probe.exe --cameras --device 0
+```
 
-#include <chrono>
-#include <iostream>
-#include <memory>
-#include <thread>
+The second command turns the camera on for 3 seconds. Pictures are not saved.
 
-using namespace webcam_interface::windows;
+## Use it in your own program
 
-int main() {
-    auto platform = std::make_shared<PreviewPlatform>(make_media_foundation_platform());
-    platform->set_cameras_included(false); // true also lists real cameras
-    CaptureService service(platform);
+Put the files you need into one folder:
 
-    if (!service.begin_enumeration()) {
+```powershell
+cmake --install build --config Release --prefix out/sdk
+```
+
+Add `include` to your include folders, link `lib/webcam_interface.lib`, and keep `bin/webcam_interface.dll` next to your program. This C program runs the test pattern and prints the size of each picture:
+
+```c
+#include <webcam_interface/capture_api.h>
+
+#include <stdio.h>
+#include <windows.h>
+
+int main(void) {
+    wc_capture* capture = NULL;
+    wc_create_info info;
+    wc_catalog catalog;
+    wc_device device;
+    int i;
+
+    wc_init_create_info(&info);
+    if (wc_create(&info, &capture, NULL) != WC_OK) {
         return 1;
     }
-    while (service.catalog().state == CatalogState::in_progress) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    const auto catalog = service.catalog();
-    if (catalog.devices.empty()) {
+
+    /* WC_ENUMERATE_CAMERAS also lists real cameras. */
+    wc_init_catalog(&catalog);
+    wc_enumerate(capture, WC_ENUMERATE_PATTERN_ONLY, NULL, NULL);
+    do {
+        Sleep(5);
+        wc_get_catalog(capture, &catalog, NULL);
+    } while (catalog.state == WC_CATALOG_IN_PROGRESS);
+
+    /* The test pattern is always the last device. */
+    wc_init_device(&device);
+    if (catalog.device_count == 0 ||
+        wc_get_device(capture, catalog.catalog_id, catalog.device_count - 1, &device, NULL) != WC_OK ||
+        wc_start(capture, &device.selection, NULL, NULL, NULL) != WC_OK) {
         return 1;
     }
 
-    // The test pattern is always the last device.
-    const auto session = service.start(catalog.devices.back().token);
-    if (!session) {
-        std::cerr << session.status.message << '\n';
-        return 1;
-    }
-    for (int i = 0; i < 100; ++i) {
-        if (const auto packet = service.take_latest()) { // empty when there is no new picture
-            std::cout << packet->identity.sequence << ": " << packet->frame.width << 'x'
-                      << packet->frame.height << '\n';
+    for (i = 0; i < 100; ++i) {
+        wc_frame* frame = NULL;
+        if (wc_take_latest(capture, &frame, NULL) == WC_OK) { /* Otherwise there is no new picture */
+            wc_frame_info frame_info;
+            const uint8_t* pixels = NULL;
+            wc_init_frame_info(&frame_info);
+            wc_frame_view(frame, &frame_info, &pixels, NULL);
+            printf("%lld: %ux%u\n", (long long)frame_info.sequence, frame_info.width, frame_info.height);
+            wc_frame_release(frame);
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        Sleep(10);
     }
-    return service.stop(*session.value).succeeded ? 0 : 1;
+
+    while (wc_try_destroy(&capture, NULL) == WC_ERROR_BUSY) { /* Wait until the camera is closed */
+        Sleep(5);
+    }
+    return 0;
 }
 ```
 
-`stop()` only asks the capture to stop. It has finished when `snapshot()` reports `cleanup_confirmed`.
+Every function can also explain a failure: pass a `wc_error` instead of the last `NULL`. The rules for each function are in [capture_api.h](include/webcam_interface/capture_api.h).
 
-The example is fine for the test pattern. With a real camera, destroying a `CaptureService` waits until Windows has released the camera, and if a driver never responds, it waits forever. Do not destroy one on a thread that must stay responsive. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#if-you-build-a-dll-around-this-library).
+If your program must not wait for the camera to close, call `wc_retire` instead of `wc_try_destroy`.
 
 ## If there is no picture
 
 | What you see | What to do |
 |---|---|
-| A message about interlaced video | Set `CaptureOptions::assume_progressive`. Some webcams mark normal video as interlaced by mistake |
+| A message about interlaced video | Set `assume_progressive` in `wc_options`, or use `--assume-progressive` with `capture_probe`. Some webcams mark normal video as interlaced by mistake |
 | The camera is busy or will not start | Close other programs that use it, such as Windows Camera |
-| Black looks grey, or dark areas lose detail | Try another `CaptureOptions::color.range` |
-| Skin or other colours look slightly wrong | Try another `CaptureOptions::color.matrix` |
+| Black looks grey, or dark areas lose detail | Try another `range` in `wc_options` |
+| Skin or other colours look slightly wrong | Try another `matrix` in `wc_options` |
 
 ## Good to know
 
 - Tested on one PC with one USB webcam (640x480, YUY2, 30 fps), using the Godot version. NV12 and MJPEG were tested with generated video files, and RGB32 with simulated frames, not with real cameras.
 - It prefers 640x480. If the camera does not offer it, it picks another size.
-- One camera at a time. No sound, recording or deinterlacing.
+- One camera at a time in each program. The test pattern can run beside it.
+- It has no sound, recording or deinterlacing, and you cannot choose the picture size or frame rate yet.
+- Once used, the DLL stays loaded until your program ends.
 - Speed has not been measured or tuned yet.
 
 See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for how it works.
