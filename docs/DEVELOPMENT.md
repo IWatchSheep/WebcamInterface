@@ -23,6 +23,7 @@ Rules the code follows:
 - Windows is asked for the camera's own video format. The project converts the colours itself, so the result is the same on every PC.
 - A session counts as stopped only when Windows has released the camera. If that takes longer than a second, the status message names the step it is waiting for.
 - Only one capture can use cameras at a time. Others are told "busy" at once. The test pattern never needs the permit.
+- A listing request is either refused, and then changes nothing, or accepted, and then the new list counts. If the cameras accepted but the test pattern did not, the list is ready without the pattern and its status says why. A ready list with a status is a warning. Only `WC_CATALOG_FAILED` means that nothing could be listed.
 - If Windows' media system does not shut down properly, cameras stay blocked until the program restarts.
 - Locks are taken in one order: capture, registry, `CaptureService`, session. Nothing waits for a camera or a thread while holding the registry lock.
 
@@ -37,13 +38,13 @@ Everything uses the DLL version of the C++ runtime (`/MD`, or `/MDd` in Debug). 
 
 ## Tests
 
-The tests use generated pictures and videos. They never list or open a real camera. Some leave a fake camera stuck on purpose and check that the program still ends. Build as described in the [README](../README.md), then run:
+The tests use generated pictures and videos. They never list or open a real camera. Some leave a fake camera stuck on purpose and check that the program still ends. The `PROBE` tests run `capture_probe` itself with fake cameras. Build as described in the [README](../README.md), then run:
 
 ```powershell
 ctest --test-dir build -C Release -j 3 --output-on-failure
 ```
 
-In a Debug build, `API.AllocationFailures` is skipped, because Visual Studio's debug containers cannot survive an injected memory failure.
+In a Debug build, `API.AllocationFailures` and `API.CleanupQueryWithoutMemory` are skipped, because Visual Studio's debug containers cannot survive an injected memory failure.
 
 `PATTERN.StopRace` makes 6000 stops. It takes a few seconds, or much longer on a busy computer.
 

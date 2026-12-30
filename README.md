@@ -6,7 +6,7 @@ A library that reads live webcam video on Windows. It is written in C++20 and of
 - Reads YUY2, NV12, MJPEG and RGB32 video through Windows Media Foundation
 - Gives you plain RGBA pictures, always the newest one
 - Never makes your program wait for a camera
-- Recovers when a camera is unplugged, so you can plug it back in and start again
+- Reports a lost camera and lets you start again (tested with simulated cameras only, see [Test status](#test-status))
 - Has a built-in test pattern, so you can try it without a camera
 
 **Looking for the Godot version?** It is no longer developed here, but it still works. Get it from the [v0.1.0 release](https://github.com/IWatchSheep/godot-webcam-windows-preview/releases/tag/v0.1.0).
@@ -37,14 +37,16 @@ This shows the built-in test pattern for 3 seconds and prints its size and speed
 build\Release\capture_probe.exe
 ```
 
-To try a camera, list the devices first, then choose one by its number:
+To try a camera, list the devices first, then choose one by its exact name. This way a changed order can never turn on the wrong camera:
 
 ```powershell
 build\Release\capture_probe.exe --cameras --list
-build\Release\capture_probe.exe --cameras --device 0
+build\Release\capture_probe.exe --camera "Name from the list"
 ```
 
-The second command turns the camera on for 3 seconds. Pictures are not saved.
+The second command turns the camera on for about 3 seconds. Pictures are not saved. If two cameras have the same name, unplug one of them. A camera whose name is too long for the list (over 255 bytes) cannot be chosen this way.
+
+`capture_probe` prints `OK` and ends with exit code 0 only if frames kept arriving until the end and the capture closed properly.
 
 ## Use it in your own program
 
@@ -82,10 +84,11 @@ int main(void) {
         wc_get_catalog(capture, &catalog, NULL);
     } while (catalog.state == WC_CATALOG_IN_PROGRESS);
 
-    /* The test pattern is always the last device. */
+    /* The test pattern is the last device. Check the kind, so a camera is never turned on by mistake. */
     wc_init_device(&device);
     if (catalog.device_count == 0 ||
         wc_get_device(capture, catalog.catalog_id, catalog.device_count - 1, &device, NULL) != WC_OK ||
+        device.kind != WC_DEVICE_TEST_PATTERN ||
         wc_start(capture, &device.selection, NULL, NULL, NULL) != WC_OK) {
         return 1;
     }
@@ -123,9 +126,24 @@ If your program must not wait for the camera to close, call `wc_retire` instead 
 | Black looks grey, or dark areas lose detail | Try another `range` in `wc_options` |
 | Skin or other colours look slightly wrong | Try another `matrix` in `wc_options` |
 
+## Test status
+
+**Checked by automatic tests, without a camera:** listing and choosing devices, starting, stopping and starting again, lost and frozen cameras, cameras that never answer, colour conversion, the C interface and the DLL. Real Media Foundation reads generated YUY2, NV12 and MJPEG files. RGB32 is tested with simulated frames.
+
+**Checked with a real camera, but only in the older Godot version:** one USB webcam on one PC (640x480, YUY2, 30 fps).
+
+**First test with a real camera in this version:** one USB webcam delivered frames for 3 seconds (640x480, YUY2) and closed properly. It needed `assume_progressive`, and sent 15 instead of the offered 30 frames per second. The cause is not known yet. See [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md).
+
+**Not checked yet with a real camera in this version:**
+
+- Showing the picture, so colours and movement have not been judged
+- Stopping and starting again in the same program
+- Unplugging the camera while it runs and plugging it back in
+- A camera that another program is using, or that Windows privacy settings block
+- Real NV12, MJPEG and RGB32 cameras, more than one camera, and long sessions
+
 ## Good to know
 
-- Tested on one PC with one USB webcam (640x480, YUY2, 30 fps), using the Godot version. NV12 and MJPEG were tested with generated video files, and RGB32 with simulated frames, not with real cameras.
 - It prefers 640x480. If the camera does not offer it, it picks another size.
 - One camera at a time in each program. The test pattern can run beside it.
 - It has no sound, recording or deinterlacing, and you cannot choose the picture size or frame rate yet.
