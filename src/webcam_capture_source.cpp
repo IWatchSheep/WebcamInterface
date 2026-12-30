@@ -193,25 +193,11 @@ public:
     }
 
     [[nodiscard]] bool finished() const noexcept override {
-        try {
-            const auto native = service_.snapshot();
-            return native.cleanup_confirmed &&
-                (native.state == CaptureState::idle || native.state == CaptureState::error) &&
-                service_.catalog().state != CatalogState::in_progress;
-        } catch (...) {
-            return false;
-        }
+        return service_.cleanup().finished;
     }
 
     [[nodiscard]] bool permanently_failed() const noexcept override {
-        if (!platform_->availability().succeeded) {
-            return true;
-        }
-        try {
-            return !service_.catalog().status.cleanup_confirmed;
-        } catch (...) {
-            return false;
-        }
+        return !platform_->availability().succeeded || !service_.cleanup().listing_cleanup_confirmed;
     }
 
 private:

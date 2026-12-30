@@ -98,7 +98,10 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
     set_target_properties(webcam_interface PROPERTIES CXX_EXTENSIONS OFF)
 
     # Uses only the C interface, like any other program would.
-    add_executable(capture_probe tools/capture_probe.cpp)
+    add_executable(capture_probe tools/capture_probe.cpp tools/probe.cpp)
+    if(MINGW)
+        target_link_options(capture_probe PRIVATE -municode)
+    endif()
     target_link_libraries(capture_probe PRIVATE webcam_interface)
     target_compile_features(capture_probe PRIVATE cxx_std_20)
     set_target_properties(capture_probe PROPERTIES CXX_EXTENSIONS OFF)
@@ -230,6 +233,8 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
             SOURCE.Errors
             RUNTIME.CameraPermit
             RUNTIME.PermitRace
+            RUNTIME.PermanentFailureRace
+            RUNTIME.PatternRefusal
             RUNTIME.HeldFrames
             RUNTIME.FrameCounts
             RUNTIME.GivingUp
@@ -252,11 +257,26 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
             API.Text
             API.BusyAndRetire
             API.AllocationFailures
+            API.CleanupQueryWithoutMemory
         )
-        set_tests_properties(API.AllocationFailures PROPERTIES SKIP_REGULAR_EXPRESSION "\\[SKIP\\]")
+        set_tests_properties(API.AllocationFailures API.CleanupQueryWithoutMemory PROPERTIES SKIP_REGULAR_EXPRESSION "\\[SKIP\\]")
         target_sources(webcam_capture_api_tests PRIVATE src/capture_api.cpp)
         target_compile_definitions(webcam_capture_api_tests PRIVATE WEBCAM_INTERFACE_STATIC)
         target_link_libraries(webcam_capture_api_tests PRIVATE webcam_capture_runtime)
+
+        # The real probe, linked with fake cameras.
+        webcam_add_backend_tests(webcam_capture_probe_tests
+            tests/capture_probe_tests.cpp
+            PROBE.WorkingCamera
+            PROBE.FrozenCamera
+            PROBE.LostCamera
+            PROBE.Selection
+            PROBE.ShortenedName
+            PROBE.Closing
+        )
+        target_sources(webcam_capture_probe_tests PRIVATE tools/probe.cpp src/capture_api.cpp)
+        target_compile_definitions(webcam_capture_probe_tests PRIVATE WEBCAM_INTERFACE_STATIC)
+        target_link_libraries(webcam_capture_probe_tests PRIVATE webcam_capture_runtime)
 
         # A real C program with the real DLL.
         add_executable(webcam_capture_dll_tests tests/capture_dll_tests.c)
@@ -269,10 +289,11 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
         endif()
         add_test(NAME DLL.CProgram COMMAND webcam_capture_dll_tests)
         add_test(NAME DLL.Probe COMMAND capture_probe --seconds 1)
-        add_test(NAME DLL.ProbeWithoutDevice COMMAND capture_probe --device 99)
-        set_tests_properties(DLL.ProbeWithoutDevice PROPERTIES
-            PASS_REGULAR_EXPRESSION "There is no device 99")
-        set_tests_properties(DLL.CProgram DLL.Probe DLL.ProbeWithoutDevice PROPERTIES TIMEOUT 40)
+        add_test(NAME DLL.ProbeUnknownOption COMMAND ${CMAKE_COMMAND}
+            "-DPROBE=$<TARGET_FILE:capture_probe>" "-DARGUMENTS=--device;99"
+            -DEXPECTED_CODE=1 "-DEXPECTED_TEXT=Without options it shows the test pattern"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_probe.cmake")
+        set_tests_properties(DLL.CProgram DLL.Probe DLL.ProbeUnknownOption PROPERTIES TIMEOUT 40)
         if(MSVC)
             cmake_path(GET CMAKE_LINKER PARENT_PATH linker_folder)
             add_test(NAME DLL.ExportsAndDependencies COMMAND ${CMAKE_COMMAND}

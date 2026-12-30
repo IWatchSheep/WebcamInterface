@@ -109,6 +109,7 @@ private:
     std::array<std::unique_ptr<ICaptureSource>, kSourceKinds> sources_;
     std::uint64_t catalog_id_{};
     bool cameras_listed_{};
+    SourceStatus pattern_problem_; // Why the pattern is missing from the current list
     std::optional<SourceKind> active_;
     std::int64_t last_sequence_{};
     std::uint64_t frames_taken_{};

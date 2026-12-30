@@ -353,6 +353,107 @@ void test_permit_race() {
     CHECK_EQ(wrong.load(), 0);
 }
 
+// A camera listing that ends, without proof of a proper cleanup, right after any question about it.
+class EndingSource final : public ICaptureSource {
+public:
+    explicit EndingSource(SourceKind kind) : kind_(kind) {}
+    [[nodiscard]] SourceKind kind() const noexcept override { return kind_; }
+    [[nodiscard]] SourceStatus enumerate(std::uint64_t id) override {
+        id_ = id;
+        listing_ = kind_ == SourceKind::camera;
+        return {};
+    }
+    [[nodiscard]] SourceCatalog catalog() const override { return {SourceCatalogState::ready, id_, {}, {}, true}; }
+    [[nodiscard]] SourceStatus start(
+        std::uint64_t, std::uint64_t, const SourceOptions&, std::int64_t) override { return {}; }
+    void stop() noexcept override {}
+    [[nodiscard]] SourceSnapshot snapshot() const override { return {}; }
+    [[nodiscard]] std::optional<SourceFrame> take_latest() override { return std::nullopt; }
+    [[nodiscard]] bool finished() const noexcept override {
+        const bool answer = !listing_;
+        end();
+        return answer;
+    }
+    [[nodiscard]] bool permanently_failed() const noexcept override {
+        const bool answer = failed_;
+        end();
+        return answer;
+    }
+
+private:
+    void end() const noexcept {
+        if (listing_.exchange(false)) {
+            failed_ = true;
+        }
+    }
+    SourceKind kind_;
+    std::uint64_t id_{};
+    mutable std::atomic<bool> listing_{};
+    mutable std::atomic<bool> failed_{};
+};
+
+void test_permanent_failure_race() {
+    auto config = scripted_config(std::make_shared<CameraScript>());
+    config.make_source = [](SourceKind kind) -> std::unique_ptr<ICaptureSource> {
+        return std::make_unique<EndingSource>(kind);
+    };
+    auto& runtime = new_runtime(std::move(config));
+    auto* const a = new_capture(runtime);
+    auto* const b = new_capture(runtime);
+    CHECK(try_list(*a, true));
+    // The listing of A fails for good while B asks. B may be told to wait, but may never go ahead.
+    CHECK(!try_list(*b, true));
+    for (int i = 0; i < 3; ++i) {
+        CHECK(error_of(try_list(*b, true)) == SourceError::restart_required);
+    }
+}
+
+// Once the cameras accepted, the new list counts, also when the test pattern does not join it.
+void test_pattern_refusal() {
+    auto script = std::make_shared<CameraScript>();
+    auto& runtime = new_runtime(scripted_config(script));
+    auto* const capture = new_capture(runtime);
+    const auto first = list(*capture, true);
+    for (const auto answer : {PatternAnswer::refuse, PatternAnswer::fail_to_allocate}) {
+        const auto expected = answer == PatternAnswer::refuse
+            ? SourceError::capture_failed : SourceError::out_of_memory;
+        script->pattern = answer;
+        const auto partial = list(*capture, true);
+        CHECK(partial.state == SourceCatalogState::ready);
+        CHECK_EQ(partial.devices.size(), 2U);
+        CHECK(partial.devices[1].kind == SourceKind::camera);
+        CHECK(error_of(partial.status) == expected);
+        CHECK(!partial.status.message.empty());
+        CHECK(error_of(try_start(*capture, first, 0)) == SourceError::stale_selection);
+        static_cast<void>(start(*capture, partial, 0));
+        CHECK(wait_for_frame(*capture) != nullptr);
+        stop_and_wait(*capture);
+
+        // Nothing at all could be listed. The camera's own problem is the one to show.
+        script->listing_error = -7;
+        const auto none = list(*capture, true);
+        script->listing_error = 0;
+        CHECK(none.state == SourceCatalogState::failed);
+        CHECK(none.devices.empty());
+        CHECK_EQ(none.status.native_code, -7);
+
+        // Without cameras the request itself is refused and changes nothing.
+        const auto before = list(*capture, true);
+        try {
+            CHECK(error_of(try_list(*capture, false)) == expected);
+        } catch (const std::bad_alloc&) {
+            CHECK(answer == PatternAnswer::fail_to_allocate); // The C interface turns it into a result
+        }
+        CHECK_EQ(capture->catalog().catalog_id, before.catalog_id);
+        CHECK_EQ(capture->catalog().devices.size(), 2U);
+        CHECK(error_of(capture->catalog().status) == expected);
+        script->pattern = PatternAnswer::accept;
+        const auto whole = list(*capture, true);
+        CHECK_EQ(whole.devices.size(), 3U);
+        CHECK(whole.status);
+    }
+}
+
 void test_held_frames() {
     auto script = std::make_shared<CameraScript>();
     script->frames = 1;
@@ -588,6 +689,8 @@ int main(int argc, char** argv) {
         TestCase{"SOURCE.Errors", test_errors},
         TestCase{"RUNTIME.CameraPermit", test_camera_permit},
         TestCase{"RUNTIME.PermitRace", test_permit_race},
+        TestCase{"RUNTIME.PermanentFailureRace", test_permanent_failure_race},
+        TestCase{"RUNTIME.PatternRefusal", test_pattern_refusal},
         TestCase{"RUNTIME.HeldFrames", test_held_frames},
         TestCase{"RUNTIME.FrameCounts", test_frame_counts},
         TestCase{"RUNTIME.GivingUp", test_giving_up},

@@ -46,6 +46,9 @@ private:
 
 enum class Stage { none, listing, opening, reading, flushing, releasing, closing, shutting_down };
 
+// What the test pattern does when it is asked to list itself.
+enum class PatternAnswer { accept, refuse, fail_to_allocate };
+
 struct CameraScript {
     std::atomic<Stage> hang_at{Stage::none};
     Hold hold;
@@ -55,7 +58,12 @@ struct CameraScript {
     std::atomic<std::int32_t> opening_error{};
     std::atomic<std::int32_t> reading_error{};
     std::atomic<int> frames{3};
+    std::atomic<int> frame_interval_ms{};
+    std::atomic<int> opened{};
+    std::atomic<int> last_opened{}; // 1 or 2
+    std::atomic<PatternAnswer> pattern{PatternAnswer::accept};
     std::string name{"Fake camera"};
+    std::string second_name; // Empty means the same name
 
     void reach(Stage stage) {
         if (hang_at.load() == stage) {
@@ -89,9 +97,11 @@ public:
             callbacks_->begin_read(code, 0, 0, false, now).complete_read({code, 0, 0, now, {}, {}});
         } else if (sent_ < script_->frames.load()) {
             ++sent_;
+            std::this_thread::sleep_for(std::chrono::milliseconds(script_->frame_interval_ms.load()));
             const auto value = static_cast<std::byte>(sent_);
-            callbacks_->begin_read(0, 0, 0, true, now).complete_read(
-                {0, 0, 0, now, RgbaFrame{1, 1, {value, value, value, std::byte{0xFF}}}, {}});
+            const auto received = MonotonicClock::now();
+            callbacks_->begin_read(0, 0, 0, true, received).complete_read(
+                {0, 0, 0, received, RgbaFrame{1, 1, {value, value, value, std::byte{0xFF}}}, {}});
         }
         return 0; // Otherwise the read stays open until the flush.
     }
@@ -138,11 +148,14 @@ public:
         if (const auto code = script_->listing_error.load(); code != 0) {
             return {std::nullopt, NativeStatus::failure(code, "Injected listing failure.")};
         }
-        return {std::vector{NativeDevice{script_->name, L"one"}, NativeDevice{script_->name, L"two"}},
+        return {std::vector{NativeDevice{script_->name, L"one"},
+                    NativeDevice{script_->second_name.empty() ? script_->name : script_->second_name, L"two"}},
             NativeStatus::success()};
     }
     [[nodiscard]] std::unique_ptr<NativeCaptureSession> create_session(
-        const NativeDevice&, const CaptureOptions&, NativeStatus& status) override {
+        const NativeDevice& device, const CaptureOptions&, NativeStatus& status) override {
+        ++script_->opened;
+        script_->last_opened = device.symbolic_link == L"one" ? 1 : 2;
         status = NativeStatus::success();
         return std::make_unique<ScriptedSession>(script_);
     }
@@ -151,13 +164,43 @@ private:
     std::shared_ptr<CameraScript> script_;
 };
 
+// The real test pattern, except that its listing can be refused.
+class ScriptedPattern final : public ICaptureSource {
+public:
+    explicit ScriptedPattern(std::shared_ptr<CameraScript> script) : script_(std::move(script)) {}
+    [[nodiscard]] SourceKind kind() const noexcept override { return real_->kind(); }
+    [[nodiscard]] SourceStatus enumerate(std::uint64_t id) override {
+        switch (script_->pattern.load()) {
+        case PatternAnswer::accept: break;
+        case PatternAnswer::refuse: return {SourceError::capture_failed, -9, "Injected pattern refusal."};
+        case PatternAnswer::fail_to_allocate: throw std::bad_alloc{};
+        }
+        return real_->enumerate(id);
+    }
+    [[nodiscard]] SourceCatalog catalog() const override { return real_->catalog(); }
+    [[nodiscard]] SourceStatus start(std::uint64_t catalog, std::uint64_t device,
+        const SourceOptions& options, std::int64_t session) override {
+        return real_->start(catalog, device, options, session);
+    }
+    void stop() noexcept override { real_->stop(); }
+    [[nodiscard]] SourceSnapshot snapshot() const override { return real_->snapshot(); }
+    [[nodiscard]] std::optional<SourceFrame> take_latest() override { return real_->take_latest(); }
+    [[nodiscard]] bool finished() const noexcept override { return real_->finished(); }
+    [[nodiscard]] bool permanently_failed() const noexcept override { return real_->permanently_failed(); }
+
+private:
+    std::shared_ptr<CameraScript> script_;
+    std::unique_ptr<ICaptureSource> real_{make_test_pattern_source()};
+};
+
 // Real services over the scripted camera and the real test pattern.
 inline RuntimeConfig scripted_config(std::shared_ptr<CameraScript> script) {
     RuntimeConfig config;
-    config.make_source = [script](SourceKind kind) {
-        return kind == SourceKind::camera
-            ? make_service_source(kind, std::make_shared<ScriptedPlatform>(script))
-            : make_test_pattern_source();
+    config.make_source = [script](SourceKind kind) -> std::unique_ptr<ICaptureSource> {
+        if (kind == SourceKind::camera) {
+            return make_service_source(kind, std::make_shared<ScriptedPlatform>(script));
+        }
+        return std::make_unique<ScriptedPattern>(script);
     };
     config.pin_module = []() { return 0; };
     config.start_thread = [](std::function<void()> work) { std::thread(std::move(work)).detach(); };

@@ -34,7 +34,9 @@ namespace {
         --length;
     }
     std::memset(output, 0, sizeof(output));
-    std::memcpy(output, text.data(), length);
+    if (length > 0) { // An empty text may have no address, which memcpy does not allow.
+        std::memcpy(output, text.data(), length);
+    }
     return cut ? 1U : 0U;
 }
 

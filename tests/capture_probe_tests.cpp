@@ -1,0 +1,139 @@
+// Runs capture_probe with the library linked in statically and fake cameras.
+
+#include "../tools/probe.hpp"
+#include "capture_test_support.hpp"
+#include "process_runtime.hpp"
+
+#include <sstream>
+
+namespace {
+
+using namespace backend_test;
+
+std::shared_ptr<CameraScript> g_script = std::make_shared<CameraScript>();
+
+struct Outcome {
+    int code;
+    std::string text;
+
+    [[nodiscard]] bool failed_with(const char* message) const {
+        return code == EXIT_FAILURE && text.find(message) != std::string::npos &&
+            text.find("OK\n") == std::string::npos;
+    }
+};
+
+Outcome probe(const std::vector<std::string>& arguments) {
+    std::ostringstream text;
+    auto* const old = std::cout.rdbuf(text.rdbuf());
+    int code{};
+    try {
+        code = run_probe(arguments);
+    } catch (...) {
+        std::cout.rdbuf(old);
+        throw;
+    }
+    std::cout.rdbuf(old);
+    std::cout << text.str();
+    return {code, text.str()};
+}
+
+void use_two_names() {
+    g_script->name = "Left camera";
+    g_script->second_name = "Right cam\xC3\xA9ra";
+}
+
+void test_working_camera() {
+    use_two_names();
+    g_script->frames = 1'000'000;
+    g_script->frame_interval_ms = 5;
+    const auto result = probe({"--camera", "Right cam\xC3\xA9ra", "--seconds", "1"});
+    CHECK_EQ(result.code, EXIT_SUCCESS);
+    CHECK(result.text.find("OK\n") != std::string::npos);
+    CHECK_EQ(g_script->opened.load(), 1);
+    CHECK_EQ(g_script->last_opened.load(), 2);
+}
+
+// The first frames are fine, then nothing more comes and no error is reported.
+void test_frozen_camera() {
+    use_two_names();
+    g_script->frames = 5;
+    for (const char* const seconds : {"1", "4"}) {
+        CHECK(probe({"--camera", "Left camera", "--seconds", seconds}).failed_with("The frames stopped arriving."));
+    }
+}
+
+void test_lost_camera() {
+    use_two_names();
+    g_script->reading_error = static_cast<std::int32_t>(0xC00D3EA2U);
+    CHECK(probe({"--camera", "Left camera"}).failed_with("The capture failed"));
+}
+
+void test_selection() {
+    // Both fake cameras have the same name.
+    CHECK(probe({"--camera", "Fake camera"}).failed_with("Several cameras have this name"));
+    use_two_names();
+    CHECK(probe({"--camera", "Left"}).failed_with("There is no camera with this name."));
+    CHECK(probe({"--camera", "Test pattern (no camera)"}).failed_with("There is no camera with this name."));
+    CHECK(probe({"--device", "0"}).failed_with("capture_probe [--cameras]"));
+    CHECK(probe({"--camera"}).failed_with("capture_probe [--cameras]"));
+    CHECK_EQ(probe({"--cameras", "--list"}).code, EXIT_SUCCESS);
+    CHECK_EQ(probe({"--camera", "Left camera", "--list"}).code, EXIT_SUCCESS);
+    CHECK_EQ(probe({"--cameras", "--seconds", "1"}).code, EXIT_SUCCESS); // The test pattern
+    // Without the test pattern, no camera may take its place.
+    g_script->pattern = PatternAnswer::refuse;
+    CHECK(probe({"--cameras"}).failed_with("Injected pattern refusal."));
+    CHECK_EQ(g_script->opened.load(), 0);
+}
+
+// The interface shortens long names, so equal texts may be different cameras.
+void test_shortened_name() {
+    const std::string longest(WC_TEXT_BYTES - 1U, 'a');
+    g_script->name = longest + " left";
+    g_script->second_name = "Right camera";
+    CHECK(probe({"--camera", longest}).failed_with("The name of this camera is too long"));
+    CHECK(probe({"--camera", g_script->name}).failed_with("There is no camera with this name."));
+    g_script->second_name = longest + " right";
+    CHECK(probe({"--camera", longest}).failed_with("The name of this camera is too long"));
+    // One of them has exactly this name, but the other one looks the same.
+    g_script->second_name = longest;
+    CHECK(probe({"--camera", longest}).failed_with("The name of this camera is too long"));
+    CHECK_EQ(probe({"--cameras", "--list"}).code, EXIT_SUCCESS);
+    CHECK_EQ(g_script->opened.load(), 0);
+
+    // The longest name that still fits is a normal name.
+    g_script->name = longest;
+    g_script->second_name = "Right camera";
+    g_script->frames = 1'000'000;
+    g_script->frame_interval_ms = 5;
+    CHECK_EQ(probe({"--camera", longest, "--seconds", "1"}).code, EXIT_SUCCESS);
+    CHECK_EQ(g_script->last_opened.load(), 1);
+}
+
+void test_closing() {
+    wc_capture* none{};
+    std::ostringstream text;
+    auto* const old = std::cout.rdbuf(text.rdbuf());
+    const bool closed = close_capture(none);
+    std::cout.rdbuf(old);
+    CHECK(!closed);
+    CHECK(text.str().find("Closing failed") != std::string::npos);
+}
+
+} // namespace
+
+webcam_interface::CaptureRuntime& webcam_interface::process_runtime() {
+    static auto& runtime = new_runtime(scripted_config(g_script));
+    return runtime;
+}
+
+int main(int argc, char** argv) {
+    const TestCase tests[] = {
+        TestCase{"PROBE.WorkingCamera", test_working_camera},
+        TestCase{"PROBE.FrozenCamera", test_frozen_camera},
+        TestCase{"PROBE.LostCamera", test_lost_camera},
+        TestCase{"PROBE.Selection", test_selection},
+        TestCase{"PROBE.ShortenedName", test_shortened_name},
+        TestCase{"PROBE.Closing", test_closing}
+    };
+    return run_tests(tests, argc, argv);
+}

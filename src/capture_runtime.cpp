@@ -60,6 +60,7 @@ SourceStatus Capture::enumerate(bool include_cameras, std::uint64_t& catalog_id)
     // Create everything that can fail first, so a refusal changes nothing.
     auto& pattern = require_source(SourceKind::test_pattern);
     auto* const cameras = include_cameras ? &require_source(SourceKind::camera) : nullptr;
+    auto pattern_problem = failure(SourceError::internal, "The test pattern could not be listed.");
 
     std::uint64_t operation{};
     if (cameras != nullptr) {
@@ -92,13 +93,22 @@ SourceStatus Capture::enumerate(bool include_cameras, std::uint64_t& catalog_id)
         // The cameras are being listed now, so older selections must stop working in any case.
         catalog_id_ = *id;
         cameras_listed_ = true;
-        static_cast<void>(pattern.enumerate(*id));
+        // So a problem with the pattern belongs to the new list. It no longer refuses the request.
+        try {
+            pattern_problem = pattern.enumerate(*id);
+        } catch (const std::bad_alloc&) {
+            pattern_problem.error = SourceError::out_of_memory;
+        } catch (...) {
+            pattern_problem.error = SourceError::internal;
+        }
+        pattern_problem_ = std::move(pattern_problem);
     } else {
         if (auto answer = pattern.enumerate(*id); !answer) {
             return answer;
         }
         catalog_id_ = *id;
         cameras_listed_ = false;
+        pattern_problem_ = {};
     }
     catalog_id = *id;
     return {};
@@ -138,6 +148,9 @@ RuntimeCatalog Capture::catalog_locked() const {
                                                result.status.error != SourceError::restart_required))) {
             result.status = std::move(part.status);
         }
+    }
+    if (result.status) {
+        result.status = pattern_problem_;
     }
     if (in_progress) {
         result.state = SourceCatalogState::in_progress;
@@ -341,10 +354,13 @@ void CaptureRuntime::settle_cameras_locked() noexcept {
         return;
     }
     const auto* const used = cameras_.owner->source(SourceKind::camera);
+    // Ask this first. The work may end between the two questions, and once it has ended, the
+    // second answer is final. The other way round, a permanent failure could be missed.
+    const bool finished = !cameras_.passing_on && used->finished();
     if (used->permanently_failed()) {
         cameras_.blocked = true;
     }
-    if (!cameras_.passing_on && used->finished()) {
+    if (finished) {
         cameras_.owner = nullptr;
     }
 }

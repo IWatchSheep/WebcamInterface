@@ -440,6 +440,35 @@ void test_allocation_failures() {
 #endif
 }
 
+// A permanent camera failure must be seen even when there is no memory left at all.
+void test_cleanup_query_without_memory() {
+#if defined(_ITERATOR_DEBUG_LEVEL) && _ITERATOR_DEBUG_LEVEL != 0
+    std::cout << "[SKIP] Injected allocation failures need a build without debug containers.\n";
+#else
+    const auto script = std::make_shared<CameraScript>();
+    const auto source = make_service_source(SourceKind::camera, std::make_shared<ScriptedPlatform>(script));
+    const auto check = [&](bool failed) {
+        g_allocations_until_failure = 0;
+        const bool finished = source->finished();
+        const bool permanently_failed = source->permanently_failed();
+        const bool allocated = g_allocations_until_failure == -1;
+        g_allocations_until_failure = -1;
+        CHECK(finished);
+        CHECK_EQ(permanently_failed, failed);
+        CHECK(!allocated);
+    };
+    check(false);
+    for (const bool cleanup_fails : {false, true}) {
+        script->listing_cleanup_fails = cleanup_fails;
+        CHECK(source->enumerate(1));
+        wait_until([&]() { return source->catalog().state != SourceCatalogState::in_progress; },
+            "Listing did not finish.");
+        check(cleanup_fails);
+    }
+    CHECK(source->enumerate(2).error == SourceError::restart_required);
+#endif
+}
+
 } // namespace
 
 webcam_interface::CaptureRuntime& webcam_interface::process_runtime() {
@@ -454,7 +483,8 @@ int main(int argc, char** argv) {
         TestCase{"API.Options", test_options},
         TestCase{"API.Text", test_text},
         TestCase{"API.BusyAndRetire", test_busy_and_retire},
-        TestCase{"API.AllocationFailures", test_allocation_failures}
+        TestCase{"API.AllocationFailures", test_allocation_failures},
+        TestCase{"API.CleanupQueryWithoutMemory", test_cleanup_query_without_memory}
     };
     return run_tests(tests, argc, argv);
 }

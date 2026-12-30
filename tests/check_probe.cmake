@@ -1,0 +1,10 @@
+# Checks both the exact exit code and the output, which PASS_REGULAR_EXPRESSION cannot do.
+execute_process(COMMAND "${PROBE}" ${ARGUMENTS} RESULT_VARIABLE code OUTPUT_VARIABLE output ERROR_VARIABLE output)
+message("${output}")
+if(NOT code STREQUAL EXPECTED_CODE)
+    message(FATAL_ERROR "The exit code was ${code} instead of ${EXPECTED_CODE}.")
+endif()
+string(FIND "${output}" "${EXPECTED_TEXT}" position)
+if(position EQUAL -1)
+    message(FATAL_ERROR "The output does not contain: ${EXPECTED_TEXT}")
+endif()

@@ -254,6 +254,12 @@ struct CatalogSnapshot {
     NativeStatus status;
 };
 
+// Read together under one lock.
+struct ServiceCleanup {
+    bool finished{};                  // No listing or session is running or waiting for cleanup
+    bool listing_cleanup_confirmed{}; // False once a listing did not close Media Foundation properly
+};
+
 class CaptureService final {
 public:
     explicit CaptureService(std::shared_ptr<BackendPlatform> platform);
@@ -272,6 +278,8 @@ public:
     // Without a time, the clock is read once the state is locked, so no frame can be newer than it.
     [[nodiscard]] CaptureSnapshot snapshot(
         std::optional<MonotonicClock::time_point> now = std::nullopt) const;
+    // Allocates nothing, so the answer is right even when there is no memory left.
+    [[nodiscard]] ServiceCleanup cleanup() const noexcept;
     [[nodiscard]] std::optional<FramePacket> take_latest();
 
 private:

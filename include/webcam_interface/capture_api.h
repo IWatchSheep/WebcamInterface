@@ -71,18 +71,20 @@ typedef uint32_t wc_device_kind;
 #define WC_DEVICE_NONE 0u
 #define WC_DEVICE_TEST_PATTERN 1u
 #define WC_DEVICE_CAMERA 2u
-#define WC_DEVICE_DISPLAY 3u /* Reserved for milestone 3 */
+#define WC_DEVICE_DISPLAY 3u /* Reserved for a later version */
 
-/* What to list, combined with |. The test pattern is always listed, and is last. */
+/* What to list, combined with |. The test pattern is always asked for, and is last when listed. Check
+ * wc_device.kind before starting a device, so that you never turn on a camera by mistake. */
 typedef uint32_t wc_enumerate_flags;
 #define WC_ENUMERATE_PATTERN_ONLY 0u /* Makes no camera call */
 #define WC_ENUMERATE_CAMERAS 1u
-#define WC_ENUMERATE_DISPLAYS 2u /* WC_ERROR_UNSUPPORTED until milestone 3 */
+#define WC_ENUMERATE_DISPLAYS 2u /* WC_ERROR_UNSUPPORTED in this version */
 
 typedef uint32_t wc_catalog_state;
 #define WC_CATALOG_NONE 0u
 #define WC_CATALOG_IN_PROGRESS 1u
-/* The list can be used. If one kind of device could not be listed, status says why. With
+/* The list can be used. A status other than WC_OK is then only a warning: one kind of device could
+ * not be listed, and status says why. Show it, and still offer the devices that are in the list. With
  * WC_ERROR_RESTART_REQUIRED, cameras stay unavailable but the test pattern still works. */
 #define WC_CATALOG_READY 2u
 #define WC_CATALOG_FAILED 3u /* Nothing could be listed */
@@ -101,7 +103,7 @@ typedef uint32_t wc_freshness;
 #define WC_FRESHNESS_STALE 3u /* Do not show the picture as live */
 #define WC_FRESHNESS_INVALID_TIME 4u
 /* The source works and its picture has not changed, so the last frame is still right. For a still
- * desktop in milestone 3. Cameras never report it. */
+ * desktop in a later version. Cameras never report it. */
 #define WC_FRESHNESS_UNCHANGED 5u
 
 /* 0 means "automatic" in options and "not applicable" in a format. */
@@ -282,7 +284,8 @@ WC_API int64_t WC_CALL wc_clock_now_ns(void);
 WC_API wc_result WC_CALL wc_create(
     const wc_create_info* info, wc_capture** out_capture, wc_error* error);
 
-/* Starts listing devices. Accepting the request makes every earlier selection stale.
+/* Starts listing devices. Accepting the request makes every earlier selection stale. A refused
+ * request changes nothing. Problems after that are reported by the catalog.
  * WC_ERROR_BUSY while this capture is listing or has not finished stopping. With
  * WC_ENUMERATE_CAMERAS, also while another capture uses cameras. */
 WC_API wc_result WC_CALL wc_enumerate(

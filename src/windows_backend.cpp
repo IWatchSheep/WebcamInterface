@@ -1139,6 +1139,13 @@ CaptureSnapshot CaptureService::snapshot(std::optional<MonotonicClock::time_poin
     };
 }
 
+ServiceCleanup CaptureService::cleanup() const noexcept {
+    std::lock_guard lock(impl_->service_gate);
+    // A session stops being the active one only after its cleanup was confirmed.
+    return {!impl_->active && impl_->catalog.state != CatalogState::in_progress,
+        impl_->catalog.status.cleanup_confirmed};
+}
+
 std::optional<FramePacket> CaptureService::take_latest() {
     std::shared_ptr<SessionControl> active;
     {
