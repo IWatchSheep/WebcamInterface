@@ -150,6 +150,40 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
         endif()
     endforeach()
 
+    # The SDK: cmake --install build --config Release --prefix out/sdk --component sdk
+    add_library(WebcamInterface::webcam_interface ALIAS webcam_interface)
+    if(WIN32)
+        set(cmake_folder cmake)
+    else()
+        set(cmake_folder lib/cmake/WebcamInterface)
+    endif()
+    include(CMakePackageConfigHelpers)
+    configure_package_config_file(cmake/WebcamInterfaceConfig.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/WebcamInterfaceConfig.cmake" INSTALL_DESTINATION ${cmake_folder})
+    write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/WebcamInterfaceConfigVersion.cmake"
+        COMPATIBILITY SameMajorVersion)
+    install(TARGETS webcam_interface EXPORT WebcamInterfaceTargets
+        RUNTIME DESTINATION bin COMPONENT sdk
+        ARCHIVE DESTINATION lib COMPONENT sdk
+        LIBRARY DESTINATION lib COMPONENT sdk
+    )
+    install(EXPORT WebcamInterfaceTargets NAMESPACE WebcamInterface::
+        DESTINATION ${cmake_folder} COMPONENT sdk)
+    if(WEBCAM_BUILD_LINUX_BACKEND)
+        set_target_properties(capture_probe PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+    endif()
+    install(TARGETS capture_probe RUNTIME DESTINATION bin COMPONENT sdk)
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/WebcamInterfaceConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/WebcamInterfaceConfigVersion.cmake"
+        DESTINATION ${cmake_folder} COMPONENT sdk)
+    install(FILES
+        include/webcam_interface/capture_api.h
+        include/webcam_interface/export.h
+        DESTINATION include/webcam_interface COMPONENT sdk)
+    install(FILES LICENSE DESTINATION . COMPONENT sdk)
+    install(FILES docs/SDK.md DESTINATION . RENAME README.md COMPONENT sdk)
+
     if(BUILD_TESTING)
         find_package(Threads REQUIRED)
 
@@ -352,6 +386,15 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
             -DEXPECTED_CODE=1 "-DEXPECTED_TEXT=Without options it shows the test pattern"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_probe.cmake")
         set_tests_properties(DLL.CProgram DLL.OldClient DLL.Probe DLL.ProbeUnknownOption PROPERTIES TIMEOUT 40)
+        # Each builds a separate project in its own folder, so they may run at the same time.
+        foreach(mode IN ITEMS Contents Consumer ConsumerAfterMove)
+            add_test(NAME SDK.${mode} COMMAND ${CMAKE_COMMAND}
+                "-DBUILD=${CMAKE_BINARY_DIR}" -DCONFIG=$<CONFIG> "-DWORK=${CMAKE_BINARY_DIR}/sdk-test/${mode}"
+                "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}" "-DGENERATOR=${CMAKE_GENERATOR}"
+                "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}" -DMODE=${mode}
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sdk.cmake")
+            set_tests_properties(SDK.${mode} PROPERTIES TIMEOUT 240)
+        endforeach()
         if(MSVC)
             cmake_path(GET CMAKE_LINKER PARENT_PATH linker_folder)
             add_test(NAME DLL.ExportsAndDependencies COMMAND ${CMAKE_COMMAND}
