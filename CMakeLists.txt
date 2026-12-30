@@ -5,6 +5,13 @@ project(webcam_interface VERSION 1.0.0 LANGUAGES C CXX)
 include(CTest)
 
 option(WEBCAM_BUILD_WINDOWS_BACKEND "Build the Windows Media Foundation backend" ${WIN32})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(on_linux ON)
+else()
+    set(on_linux OFF)
+endif()
+option(WEBCAM_BUILD_LINUX_BACKEND "Build the Linux V4L2 backend" ${on_linux})
+option(WEBCAM_LINUX_MJPEG "Read MJPEG cameras on Linux. Needs libjpeg-turbo" OFF)
 
 # One C++ runtime for every target: /MD, or /MDd in Debug.
 if(MSVC)
@@ -15,6 +22,16 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
     if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
         message(FATAL_ERROR "WEBCAM_BUILD_WINDOWS_BACKEND requires 64-bit Windows.")
     endif()
+endif()
+
+if(WEBCAM_BUILD_LINUX_BACKEND)
+    if(NOT on_linux)
+        message(FATAL_ERROR "WEBCAM_BUILD_LINUX_BACKEND requires Linux.")
+    endif()
+    # The static parts end up in one shared library, which shows only its C interface.
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+    set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 endif()
 
 # Always static: these are internal C++ types, so BUILD_SHARED_LIBS must not export them.
@@ -53,7 +70,7 @@ else()
     target_compile_options(webcam_color PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
-if(WEBCAM_BUILD_WINDOWS_BACKEND)
+if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
     # Sessions and the test pattern are the same everywhere. Only the camera calls differ.
     add_library(webcam_camera_backend STATIC
         src/capture_service.cpp
@@ -68,6 +85,16 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
         target_sources(webcam_camera_backend PRIVATE
             src/media_foundation_format.cpp src/windows_media_foundation.cpp)
         target_link_libraries(webcam_camera_backend PRIVATE Mf Mfplat Mfreadwrite Mfuuid Ole32)
+    else()
+        find_package(Threads REQUIRED)
+        target_sources(webcam_camera_backend PRIVATE src/linux_v4l2_backend.cpp src/v4l2_format.cpp)
+        target_link_libraries(webcam_camera_backend PUBLIC Threads::Threads)
+        if(WEBCAM_LINUX_MJPEG)
+            find_package(PkgConfig REQUIRED)
+            pkg_check_modules(TURBOJPEG REQUIRED IMPORTED_TARGET libturbojpeg)
+            target_compile_definitions(webcam_camera_backend PRIVATE WEBCAM_WITH_JPEG)
+            target_link_libraries(webcam_camera_backend PRIVATE PkgConfig::TURBOJPEG)
+        endif()
     endif()
     target_compile_features(webcam_camera_backend PUBLIC cxx_std_20)
     set_target_properties(webcam_camera_backend PROPERTIES CXX_EXTENSIONS OFF)
@@ -89,7 +116,7 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
 
     add_library(webcam_interface SHARED
         src/capture_api.cpp
-        src/module_lifetime.cpp
+        $<IF:$<BOOL:${WIN32}>,src/module_lifetime.cpp,src/module_lifetime_linux.cpp>
     )
     target_compile_definitions(webcam_interface PRIVATE WEBCAM_INTERFACE_EXPORTS)
     target_include_directories(webcam_interface PUBLIC
@@ -98,6 +125,14 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
     )
     target_link_libraries(webcam_interface PRIVATE webcam_capture_runtime)
     set_target_properties(webcam_interface PROPERTIES CXX_EXTENSIONS OFF)
+    if(WEBCAM_BUILD_LINUX_BACKEND)
+        set_target_properties(webcam_interface PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR}
+            LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/webcam_interface.map")
+        target_link_libraries(webcam_interface PRIVATE ${CMAKE_DL_LIBS})
+        target_link_options(webcam_interface PRIVATE
+            "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/webcam_interface.map" LINKER:--no-undefined-version)
+    endif()
+
     # Uses only the C interface, like any other program would.
     add_executable(capture_probe tools/capture_probe.cpp tools/probe.cpp tools/process_use.cpp)
     if(MINGW)
@@ -213,6 +248,26 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
                 FILE.AmbiguousScan
             )
             target_link_libraries(webcam_media_file_tests PRIVATE Mf Mfreadwrite Windowscodecs)
+        else()
+            # The real V4L2 backend over fake system calls.
+            webcam_add_backend_tests(webcam_v4l2_adapter_tests
+                tests/v4l2_adapter_tests.cpp
+                V4L2.Listing
+                V4L2.ModeChoice
+                V4L2.Frames
+                V4L2.Colour
+                V4L2.Interlaced
+                V4L2.DamagedFrames
+                V4L2.Unplugged
+                V4L2.StartFailures
+                V4L2.StopWhileWaiting
+                V4L2.FastReads
+                V4L2.Mjpeg
+            )
+            if(WEBCAM_LINUX_MJPEG)
+                target_compile_definitions(webcam_v4l2_adapter_tests PRIVATE WEBCAM_WITH_JPEG)
+                target_link_libraries(webcam_v4l2_adapter_tests PRIVATE PkgConfig::TURBOJPEG)
+            endif()
         endif()
 
         webcam_add_backend_tests(webcam_capture_source_tests
@@ -304,6 +359,12 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
                 "-DDLL=$<TARGET_FILE:webcam_interface>"
                 "-DHEADER=${CMAKE_CURRENT_SOURCE_DIR}/include/webcam_interface/capture_api.h"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_dll.cmake")
+        elseif(WEBCAM_BUILD_LINUX_BACKEND)
+            add_test(NAME DLL.ExportsAndDependencies COMMAND ${CMAKE_COMMAND}
+                "-DNM=${CMAKE_NM}" "-DOBJDUMP=${CMAKE_OBJDUMP}"
+                "-DLIBRARY=$<TARGET_FILE:webcam_interface>"
+                "-DHEADER=${CMAKE_CURRENT_SOURCE_DIR}/include/webcam_interface/capture_api.h"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_so.cmake")
         endif()
     endif()
 endif()

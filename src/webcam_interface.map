@@ -1,0 +1,4 @@
+{
+    global: wc_*;
+    local: *;
+};
