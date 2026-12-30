@@ -12,6 +12,7 @@ else()
 endif()
 option(WEBCAM_BUILD_LINUX_BACKEND "Build the Linux V4L2 backend" ${on_linux})
 option(WEBCAM_LINUX_MJPEG "Read MJPEG cameras on Linux. Needs libjpeg-turbo" OFF)
+option(WEBCAM_BUILD_VIEWER "Build the graphical viewer. Needs Qt 6" OFF)
 
 # One C++ runtime for every target: /MD, or /MDd in Debug.
 if(MSVC)
@@ -464,4 +465,11 @@ if(BUILD_TESTING)
     endforeach()
     add_test(NAME webcam_yuv_tests.registration
         COMMAND webcam_yuv_tests --check-registered ${WEBCAM_YUV_TEST_CASES})
+endif()
+
+if(WEBCAM_BUILD_VIEWER)
+    if(NOT TARGET webcam_interface)
+        message(FATAL_ERROR "WEBCAM_BUILD_VIEWER needs a camera backend.")
+    endif()
+    add_subdirectory(viewer)
 endif()

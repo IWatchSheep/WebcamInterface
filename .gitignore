@@ -29,3 +29,6 @@ Testing/
 # Review packages, passed on by hand
 /CHATGPT_REVIEW*.zip
 /CHATGPT_REVIEW*.zip.sha256
+
+# Presets with your own folders
+/CMakeUserPresets.json
