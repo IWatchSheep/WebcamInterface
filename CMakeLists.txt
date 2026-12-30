@@ -273,6 +273,7 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
                 MF.TC106.TypeChange
                 MF.TC107.InterlacePolicy
                 MF.TC103.MetadataMapping
+                MF.LinkIdentity
             )
             # Real Media Foundation reader and MJPEG decoder on generated files. No camera calls.
             webcam_add_backend_tests(webcam_media_file_tests
@@ -288,6 +289,8 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
             webcam_add_backend_tests(webcam_v4l2_adapter_tests
                 tests/v4l2_adapter_tests.cpp
                 V4L2.Listing
+                V4L2.Identity
+                V4L2.Replaced
                 V4L2.ModeChoice
                 V4L2.Frames
                 V4L2.Colour
@@ -359,6 +362,8 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
             PROBE.ShortenedName
             PROBE.Repeat
             PROBE.Return
+            PROBE.Stranger
+            PROBE.LongRun
             PROBE.Closing
         )
         target_sources(webcam_capture_probe_tests PRIVATE tools/probe.cpp tools/process_use.cpp src/capture_api.cpp)
@@ -379,6 +384,20 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
         target_link_libraries(webcam_old_client PRIVATE $<TARGET_LINKER_FILE:webcam_interface>)
         add_dependencies(webcam_old_client webcam_interface)
         set_target_properties(webcam_old_client PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:webcam_interface>)
+        # Loads the library by hand and is not linked with it.
+        add_executable(webcam_module_tests tests/module_lifetime_tests.cpp)
+        add_dependencies(webcam_module_tests webcam_interface)
+        target_include_directories(webcam_module_tests PRIVATE include)
+        target_compile_features(webcam_module_tests PRIVATE cxx_std_20)
+        set_target_properties(webcam_module_tests PROPERTIES CXX_EXTENSIONS OFF ENABLE_EXPORTS ON)
+        if(MSVC)
+            target_compile_options(webcam_module_tests PRIVATE /W4 /WX /permissive- /EHsc)
+        else()
+            target_compile_options(webcam_module_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+            target_link_libraries(webcam_module_tests PRIVATE ${CMAKE_DL_LIBS})
+        endif()
+        add_test(NAME DLL.LoadAndUnload COMMAND webcam_module_tests $<TARGET_FILE:webcam_interface>)
+        set_tests_properties(DLL.LoadAndUnload PROPERTIES TIMEOUT 40)
         add_test(NAME DLL.OldClient COMMAND webcam_old_client)
         add_test(NAME DLL.CProgram COMMAND webcam_capture_dll_tests)
         add_test(NAME DLL.Probe COMMAND capture_probe --seconds 1)

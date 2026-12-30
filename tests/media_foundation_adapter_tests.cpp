@@ -1219,6 +1219,19 @@ void test_metadata_mapping() {
     CHECK(!describe_with({{&MF_MT_DEFAULT_STRIDE, 4U}}, MFVideoFormat_RGB32).value);
 }
 
+void test_link_identity() {
+    const auto plain = identify_link(LR"(\\?\usb#vid_1234&pid_5678#SN42#{guid}\global)");
+    CHECK(plain.kind == IdentityKind::device);
+    CHECK(plain.identity == identify_link(LR"(\\?\USB#VID_1234&PID_5678#sn42#{GUID}\Global)").identity);
+    CHECK(plain.identity != identify_link(LR"(\\?\usb#vid_1234&pid_5678#SN43#{guid}\global)").identity);
+    // Windows made these up from the port, or they are no serial numbers at all.
+    for (const wchar_t* const link : {LR"(\\?\usb#vid_1234&pid_5678&mi_00#7&12ab&0&0000#{guid}\global)",
+             LR"(\\?\usb#vid_1234&pid_5678#5&12ab&0&3#{guid}\global)", LR"(\\?\root#camera#0000#{guid}\global)",
+             LR"(\\?\usb#vid_1234&pid_5678##{guid})", LR"(\\?\usb#vid_1234)", L"", L"one"}) {
+        CHECK(identify_link(link).kind == IdentityKind::place);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1242,7 +1255,8 @@ int main(int argc, char** argv) {
         TestCase{"MF.TC105.MjpegOutputs", test_mjpeg_outputs},
         TestCase{"MF.TC106.TypeChange", test_type_change_while_running},
         TestCase{"MF.TC107.InterlacePolicy", test_interlace_policy},
-        TestCase{"MF.TC103.MetadataMapping", test_metadata_mapping}
+        TestCase{"MF.TC103.MetadataMapping", test_metadata_mapping},
+        TestCase{"MF.LinkIdentity", test_link_identity}
     };
     return run_tests(tests, argc, argv);
 }

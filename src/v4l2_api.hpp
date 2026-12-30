@@ -13,16 +13,27 @@ namespace webcam_interface::native {
 
 enum class WaitResult { ready, woken, failed };
 
+// What the system knows about an open device. Empty where it does not say.
+struct DeviceFacts {
+    std::string attachment; // Differs each time a device file is created, also under the same name
+    std::string vendor;     // USB only, like the next three
+    std::string product;
+    std::string serial;
+    std::string part;       // The interface of the USB device
+    std::string index;      // The place among the device files of one camera
+};
+
 // Every call returns -errno on failure.
 class V4l2Api {
 public:
     virtual ~V4l2Api() = default;
 
-    // Stable paths of the video devices, without opening them. The names under /dev/v4l/by-id and
-    // by-path are preferred, because /dev/video0 may be another camera after a restart.
+    // Paths of the video devices, without opening them. A path says nothing about which camera it is:
+    // /dev/video0 may be another one a moment later. Only facts() of the open file does.
     [[nodiscard]] virtual std::vector<std::string> device_paths() = 0;
     [[nodiscard]] virtual int open_device(const std::string& path) noexcept = 0;
     virtual void close_device(int file) noexcept = 0;
+    [[nodiscard]] virtual DeviceFacts facts(int file) = 0;
     [[nodiscard]] virtual int control(int file, unsigned long request, void* argument) noexcept = 0;
     // Returns nullptr on failure.
     [[nodiscard]] virtual void* map(int file, std::size_t length, std::int64_t offset) noexcept = 0;

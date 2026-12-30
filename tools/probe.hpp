@@ -5,6 +5,7 @@
 #include "webcam_interface/capture_api.h"
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -21,3 +22,18 @@ struct ProcessUse {
 
 // What this process uses now. Zeros if the system does not say.
 [[nodiscard]] ProcessUse process_use();
+
+struct UseSample {
+    double minute{}; // Since the start
+    ProcessUse use;
+};
+
+// Compares the last 5 minutes with minutes 5 to 10, as test H7 in the project plan asks. Before that a
+// program is still settling. Runs under 15 minutes are too short to judge.
+struct UseVerdict {
+    bool judged{};
+    bool good{true};
+    double megabytes_gained{}; // Between the averages
+    double handles_gained{};   // From the average to the highest value at the end
+};
+[[nodiscard]] UseVerdict judge_use(std::span<const UseSample> samples);

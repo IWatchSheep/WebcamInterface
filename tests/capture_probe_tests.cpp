@@ -157,6 +157,51 @@ void test_return() {
         .failed_with("capture_probe [--cameras]"));
 }
 
+// Another camera with the same name is never turned on in place of the one that was unplugged.
+void test_stranger() {
+    use_two_names();
+    g_script->frames = 1'000'000;
+    g_script->frame_interval_ms = 5;
+    g_script->unplug_after_frames = 20;
+    g_script->listings_until_return = 2;
+    g_script->listings_of_stranger = 3;
+    g_script->identity_kind = IdentityKind::place;
+    const auto result = probe({"--camera", "Left camera", "--seconds", "9", "--wait-for-return"});
+    CHECK_EQ(result.code, EXIT_SUCCESS);
+    CHECK(result.text.find("Use the same port again.") != std::string::npos);
+    CHECK(result.text.find("It stays off.") < result.text.find("Listed again after"));
+    CHECK_EQ(g_script->opened.load(), 2);
+    CHECK_EQ(g_script->last_opened.load(), 1); // Not the stranger, which would be 2
+    // Without an identity it does not even begin.
+    g_script->identity_kind = IdentityKind::unknown;
+    CHECK(probe({"--camera", "Left camera", "--wait-for-return"}).failed_with("does not say enough"));
+    CHECK_EQ(g_script->opened.load(), 2);
+}
+
+void test_long_run() {
+    // 30 minutes, measured every 10 seconds.
+    const auto run = [](double minutes, auto handles, auto megabytes) {
+        std::vector<UseSample> samples;
+        for (double minute = 1.0 / 6; minute <= minutes; minute += 1.0 / 6) {
+            samples.push_back({minute, {static_cast<std::uint32_t>(handles(minute)),
+                static_cast<std::uint64_t>(megabytes(minute) * 1024 * 1024)}});
+        }
+        return judge_use(samples);
+    };
+    const auto flat = [](double) { return 100.0; };
+    CHECK(run(30, flat, flat).judged && run(30, flat, flat).good);
+    CHECK(!run(14.9, flat, flat).judged && run(14.9, flat, flat).good);
+    CHECK(!judge_use({}).judged);
+    // Growing only in the first minutes is normal.
+    CHECK(run(30, flat, [](double minute) { return std::min(minute, 4.0) * 20; }).good);
+    // 4 and 6 MB between the averages, which are 20 minutes apart.
+    CHECK(run(30, flat, [](double minute) { return 50 + minute * 0.2; }).good);
+    const auto leak = run(30, flat, [](double minute) { return 50 + minute * 0.3; });
+    CHECK(!leak.good && leak.megabytes_gained > 5.8 && leak.megabytes_gained < 6.2);
+    CHECK(run(30, [](double minute) { return minute < 29 ? 100 : 110; }, flat).good);
+    CHECK(!run(30, [](double minute) { return minute < 29 ? 100 : 111; }, flat).good);
+}
+
 void test_closing() {
     wc_capture* none{};
     std::ostringstream text;
@@ -183,6 +228,8 @@ int main(int argc, char** argv) {
         TestCase{"PROBE.ShortenedName", test_shortened_name},
         TestCase{"PROBE.Repeat", test_repeat},
         TestCase{"PROBE.Return", test_return},
+        TestCase{"PROBE.Stranger", test_stranger},
+        TestCase{"PROBE.LongRun", test_long_run},
         TestCase{"PROBE.Closing", test_closing}
     };
     return run_tests(tests, argc, argv);

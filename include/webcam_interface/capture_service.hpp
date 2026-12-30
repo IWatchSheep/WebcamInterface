@@ -89,11 +89,17 @@ struct DeviceDescriptor {
     std::string display_name;
     DeviceToken token;
     DeviceIdentity identity{};
+    IdentityKind identity_kind{};
 };
 
 struct NativeDevice {
     std::string display_name;
     std::wstring symbolic_link;
+    // Made by the platform, because only it knows which parts of a path mean something.
+    DeviceIdentity identity{};
+    IdentityKind identity_kind{};
+    // Changes whenever the device is plugged in. Lets a platform refuse a selection that is out of date.
+    std::string attachment{};
 };
 
 struct BufferLengths {

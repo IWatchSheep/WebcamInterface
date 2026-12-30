@@ -6,6 +6,28 @@
 #include <cstring>
 
 namespace webcam_interface::native {
+
+LinkIdentity identify_link(std::wstring link) noexcept {
+    // Windows does not promise the same upper and lower case each time, so ASCII letters are made equal.
+    for (auto& letter : link) {
+        if (letter >= L'A' && letter <= L'Z') {
+            letter = static_cast<wchar_t>(letter - L'A' + L'a');
+        }
+    }
+    // \\?\usb#vid_1234&pid_5678#instance#{...}. Windows makes up an instance with "&" from the port,
+    // when the camera has no serial number or is one part of a larger device.
+    const std::wstring_view text = link;
+    constexpr std::wstring_view usb = L"\\\\?\\usb#";
+    bool serial{};
+    if (text.starts_with(usb)) {
+        const auto begin = text.find(L'#', usb.size());
+        const auto end = begin == std::wstring_view::npos ? begin : text.find(L'#', begin + 1);
+        if (end != std::wstring_view::npos && end > begin + 1) {
+            serial = text.substr(begin, end - begin).find(L'&') == std::wstring_view::npos;
+        }
+    }
+    return {make_device_identity(std::as_bytes(std::span{link})), serial ? IdentityKind::device : IdentityKind::place};
+}
 namespace {
 
 [[nodiscard]] std::optional<UINT32> read_uint32(IMFMediaType* type, const GUID& key) noexcept {

@@ -39,6 +39,7 @@ struct RuntimeDevice {
     std::uint64_t device_id{};
     std::string name;
     DeviceIdentity identity{};
+    IdentityKind identity_kind{};
 };
 
 struct RuntimeCatalog {

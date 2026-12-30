@@ -74,6 +74,16 @@ typedef uint32_t wc_device_kind;
 #define WC_DEVICE_CAMERA 2u
 #define WC_DEVICE_DISPLAY 3u /* Reserved for a later version */
 
+/* What wc_device.identity is made from. */
+typedef uint32_t wc_identity_kind;
+#define WC_IDENTITY_UNKNOWN 0u
+/* The device's own serial number, so it is also recognised in another port. Some makers give the same
+ * number to every camera of a model. Devices with equal numbers in one list get WC_IDENTITY_PLACE. */
+#define WC_IDENTITY_DEVICE 1u
+/* The model and the port. It changes in another port, and another camera of the same model in the
+ * same port looks the same. Do not turn on a camera by itself because of it. */
+#define WC_IDENTITY_PLACE 2u
+
 /* What to list, combined with |. The test pattern is always asked for, and is last when listed. Check
  * wc_device.kind before starting a device, so that you never turn on a camera by mistake. */
 typedef uint32_t wc_enumerate_flags;
@@ -173,10 +183,11 @@ typedef struct wc_device {
     uint32_t name_truncated;
     uint32_t reserved;
     char name[WC_TEXT_BYTES]; /* Two devices may have the same name */
-    /* Since 1.1. Equal bytes mean the same device, also in another list or process. All 0 means
-     * unknown. It is a hash, so it does not show the system's device path. It may change when a
-     * camera is plugged into another port. */
+    /* Since 1.1. Recognises a device in another list or process, as far as identity_kind says. All 0
+     * means unknown. It is a hash, so it does not show the system's device path. */
     uint8_t identity[WC_IDENTITY_BYTES];
+    wc_identity_kind identity_kind;
+    uint32_t reserved_2;
 } wc_device;
 
 typedef struct wc_options {

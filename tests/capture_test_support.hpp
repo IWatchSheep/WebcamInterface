@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <utility>
@@ -63,8 +64,11 @@ struct CameraScript {
     std::atomic<int> unplug_after_frames{}; // 0 means never
     std::atomic<int> listings_until_return{};
     std::atomic<bool> refuse_before_return{}; // The last listing before the return fails
+    std::atomic<int> listings_of_stranger{}; // First another camera with the same name comes instead
+    std::atomic<IdentityKind> identity_kind{IdentityKind::device};
     std::atomic<bool> unplugged{};
     std::atomic<int> opened{};
+    std::atomic<int> closed{};
     std::atomic<int> last_opened{}; // 1 or 2
     std::atomic<PatternAnswer> pattern{PatternAnswer::accept};
     std::string name{"Fake camera"};
@@ -126,6 +130,7 @@ public:
     [[nodiscard]] bool source_was_created() const noexcept override { return created_; }
     NativeStatus shutdown_source_once() noexcept override {
         script_->reach(Stage::closing);
+        ++script_->closed;
         return NativeStatus::success();
     }
     NativeStatus finish_media_foundation() noexcept override {
@@ -144,6 +149,12 @@ private:
 class ScriptedPlatform final : public BackendPlatform {
 public:
     explicit ScriptedPlatform(std::shared_ptr<CameraScript> script) : script_(std::move(script)) {}
+
+    [[nodiscard]] NativeDevice device(const std::string& name, const std::wstring& link) const {
+        const auto kind = script_->identity_kind.load();
+        return {name, link, kind == IdentityKind::unknown ? DeviceIdentity{}
+            : make_device_identity(std::as_bytes(std::span{link})), kind};
+    }
 
     [[nodiscard]] NativeStatus availability() const noexcept override {
         NativeStatus status;
@@ -165,11 +176,15 @@ public:
                 }
                 return {std::vector<NativeDevice>{}, NativeStatus::success()};
             }
+            if (script_->listings_of_stranger.load() != 0) {
+                --script_->listings_of_stranger;
+                return {std::vector{device(script_->name, L"stranger")}, NativeStatus::success()};
+            }
             script_->unplugged = false;
             script_->reading_error = 0;
         }
-        return {std::vector{NativeDevice{script_->name, L"one"},
-                    NativeDevice{script_->second_name.empty() ? script_->name : script_->second_name, L"two"}},
+        return {std::vector{device(script_->name, L"one"),
+                    device(script_->second_name.empty() ? script_->name : script_->second_name, L"two")},
             NativeStatus::success()};
     }
     [[nodiscard]] std::unique_ptr<NativeCaptureSession> create_session(

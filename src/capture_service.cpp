@@ -20,16 +20,6 @@ constexpr std::int32_t kProtocolFailure = static_cast<std::int32_t>(0x8004A001U)
 // A stop that takes longer than this names the step it is waiting for.
 constexpr auto kSlowStop = std::chrono::seconds{1};
 
-// Windows does not promise the same upper and lower case each time, so ASCII letters are made equal.
-[[nodiscard]] DeviceIdentity identify(std::wstring link) noexcept {
-    for (auto& letter : link) {
-        if (letter >= L'A' && letter <= L'Z') {
-            letter = static_cast<wchar_t>(letter - L'A' + L'a');
-        }
-    }
-    return make_device_identity(std::as_bytes(std::span{link}));
-}
-
 } // namespace
 
 namespace detail {
@@ -958,7 +948,8 @@ struct CaptureService::Impl {
                         visible.push_back(DeviceDescriptor{
                             (*native_result.value)[index].display_name,
                             DeviceToken{generation, static_cast<std::uint64_t>(index)},
-                            identify((*native_result.value)[index].symbolic_link)});
+                            (*native_result.value)[index].identity,
+                            (*native_result.value)[index].identity_kind});
                     }
                     outcome = CatalogState::ready;
                 }

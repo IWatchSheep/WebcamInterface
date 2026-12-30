@@ -24,6 +24,7 @@ constexpr auto kDeviceInvalidated = static_cast<std::int32_t>(0xC00D3EA2U);    /
     case kDeviceNotConnected:
     case -19: // Linux: -ENODEV
     case kDeviceInvalidated: return SourceError::source_lost;
+    case -116: return SourceError::stale_selection; // Linux: -ESTALE
     case kPlatformUnavailable: return SourceError::restart_required;
     default: return SourceError::capture_failed;
     }
@@ -113,7 +114,7 @@ public:
         case CatalogState::failed: result.state = SourceCatalogState::failed; break;
         }
         for (const auto& device : native.devices) {
-            result.devices.push_back(SourceDevice{device.token.ordinal, device.display_name, device.identity});
+            result.devices.push_back(SourceDevice{device.token.ordinal, device.display_name, device.identity, device.identity_kind});
         }
         if (native.state == CatalogState::failed) {
             result.status = failure(native.status, "Device listing failed.");

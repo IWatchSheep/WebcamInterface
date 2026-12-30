@@ -20,7 +20,10 @@ constexpr auto kLastFrameLimit = 2s;
 constexpr auto kStopLimit = 10s;
 // Time for the person at the computer to plug the camera in again.
 constexpr auto kReturnLimit = 60s;
-constexpr auto kUseInterval = 60s;
+constexpr auto kUseInterval = 10s;
+// The limits of test H7. Changing them needs the Author's approval.
+constexpr double kMostMegabytesGained = 5;
+constexpr double kMostHandlesGained = 10;
 
 struct Arguments {
     bool cameras{};
@@ -87,6 +90,46 @@ std::optional<Arguments> read_arguments(const std::vector<std::string>& argument
 }
 
 double megabytes(std::uint64_t bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0); }
+
+// Measures the process every 10 seconds and prints one line a minute.
+class LongRun {
+public:
+    explicit LongRun(int seconds) : begin_(Clock::now()), next_(begin_ + kUseInterval) {
+        samples_.reserve(static_cast<std::size_t>(seconds) / 10U + 4U); // So measuring does not use more and more
+    }
+    void look(std::uint64_t frames) {
+        if (Clock::now() < next_) {
+            return;
+        }
+        next_ += kUseInterval;
+        const std::chrono::duration<double> time = Clock::now() - begin_;
+        samples_.push_back({time.count() / 60, process_use()});
+        if (samples_.size() % 6 != 0) {
+            return;
+        }
+        const auto& use = samples_.back().use;
+        std::cout << "Minute " << samples_.size() / 6 << ": "
+                  << static_cast<double>(frames - frames_) / (time.count() - printed_) << " fps, " << use.handles
+                  << " handles, " << megabytes(use.private_bytes) << " MB private memory\n" << std::flush;
+        frames_ = frames;
+        printed_ = time.count();
+    }
+    [[nodiscard]] bool good() const {
+        const auto verdict = judge_use(samples_);
+        if (verdict.judged) {
+            std::cout << "Growth, last 5 minutes against minutes 5 to 10: " << verdict.megabytes_gained << " MB, "
+                      << verdict.handles_gained << " handles\n";
+        }
+        return verdict.good;
+    }
+
+private:
+    Clock::time_point begin_;
+    Clock::time_point next_;
+    std::vector<UseSample> samples_;
+    std::uint64_t frames_{};
+    double printed_{};
+};
 
 void print_use(const char* when) {
     const auto use = process_use();
@@ -225,9 +268,10 @@ Watched watch(wc_capture* capture, int seconds) {
         return Watched{false, false, last_ns};
     };
     const auto begin = Clock::now();
-    auto next_use = begin + kUseInterval;
+    LongRun long_run(seconds);
     const auto first_deadline = begin + kFirstFrameLimit;
     while (frames == 0 || last_ns < end_ns) {
+        long_run.look(frames);
         wc_frame* frame{};
         const auto taken = wc_take_latest(capture, &frame, &error);
         if (taken < 0) {
@@ -259,11 +303,6 @@ Watched watch(wc_capture* capture, int seconds) {
             last_ns = info.receive_ns;
             last_sequence = info.sequence;
             oldest_age_ns = std::max(oldest_age_ns, age);
-            if (Clock::now() >= next_use) {
-                next_use += kUseInterval;
-                const auto minutes = std::chrono::duration_cast<std::chrono::minutes>(Clock::now() - begin).count();
-                print_use(("after minute " + std::to_string(minutes)).c_str());
-            }
             continue;
         }
         if (wc_get_status(capture, &status, &error) != WC_OK) {
@@ -314,6 +353,9 @@ Watched watch(wc_capture* capture, int seconds) {
     std::cout << '\n'
               << "Longest gap between frames: " << static_cast<double>(longest_gap_ns) / 1e6 << " ms\n"
               << "Oldest frame when taken: " << static_cast<double>(oldest_age_ns) / 1e6 << " ms\n";
+    if (!long_run.good()) {
+        return failed("The process used more and more memory or handles.");
+    }
     return {true, false, last_ns};
 }
 
@@ -373,6 +415,13 @@ bool run_repeatedly(wc_capture* capture, const wc_device& device, const Argument
 
 // The camera is unplugged and plugged in again by hand, without a restart of this process.
 bool run_until_return(wc_capture* capture, const wc_device& device, const Arguments& arguments) {
+    // The name is not enough to turn a camera on again without asking: another one may have the same name.
+    if (device.identity_kind == WC_IDENTITY_UNKNOWN) {
+        return fail("The system does not say enough about this camera to recognise it again.");
+    }
+    if (device.identity_kind == WC_IDENTITY_PLACE) {
+        std::cout << "This camera is recognised by its model and its port. Use the same port again.\n";
+    }
     std::cout << "Unplug the camera within " << arguments.seconds << " seconds.\n" << std::flush;
     const auto first = run_once(capture, device, arguments, arguments.seconds);
     if (!first.lost) {
@@ -384,6 +433,7 @@ bool run_until_return(wc_capture* capture, const wc_device& device, const Argume
     std::cout << "Now plug the camera in again.\n" << std::flush;
     const auto begin = Clock::now();
     bool gone{};
+    bool stranger{};
     wc_error problem;
     wc_init_error(&problem);
     while (Clock::now() - begin < kReturnLimit) {
@@ -391,27 +441,71 @@ bool run_until_return(wc_capture* capture, const wc_device& device, const Argume
         if (!list_devices(capture, true, devices, &problem)) {
             return false;
         }
-        const bool present = std::any_of(devices.begin(), devices.end(), [&](const wc_device& found) {
-            return found.kind == WC_DEVICE_CAMERA && *arguments.camera == found.name;
-        });
+        const auto same = [&device](const wc_device& found) {
+            return found.kind == WC_DEVICE_CAMERA && found.identity_kind == device.identity_kind &&
+                std::equal(std::begin(found.identity), std::end(found.identity), std::begin(device.identity));
+        };
+        const auto returned = std::find_if(devices.begin(), devices.end(), same);
+        const bool present = returned != devices.end();
+        if (std::count_if(devices.begin(), devices.end(), same) > 1) {
+            return fail("Several cameras look like this one, so the right one is not certain.");
+        }
+        if (!stranger && std::any_of(devices.begin(), devices.end(), [&](const wc_device& found) {
+                return found.kind == WC_DEVICE_CAMERA && !same(found) && std::string_view{device.name} == found.name;
+            })) {
+            stranger = true;
+            std::cout << "A camera with the same name is here, but it is another one or in another port. It stays off.\n"
+                      << std::flush;
+        }
         // The system may list the camera a moment longer than it exists.
         // A new camera may refuse access until the system has set its permissions.
         gone = gone || (!present && problem.code == WC_OK);
         if (present && gone) {
             std::cout << "Listed again after "
                       << std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begin).count() << " ms\n";
-            const auto* const returned = choose(devices, arguments.camera);
-            return returned != nullptr && run_once(capture, *returned, arguments, 3).good;
+            return run_once(capture, *returned, arguments, 3).good;
         }
         std::this_thread::sleep_for(100ms);
     }
     if (problem.code != WC_OK) {
         return fail("Listing some of the devices", problem);
     }
+    if (stranger) {
+        return fail("The same camera did not come back.");
+    }
     return fail(gone ? "The camera did not come back." : "The camera never left the list.");
 }
 
 } // namespace
+
+UseVerdict judge_use(std::span<const UseSample> samples) {
+    UseVerdict result;
+    if (samples.empty() || samples.back().minute < 15) {
+        return result;
+    }
+    const double end = samples.back().minute;
+    ProcessUse highest;
+    double first_bytes{}, first_handles{}, first_count{}, last_bytes{}, last_count{};
+    for (const auto& [minute, use] : samples) {
+        if (minute >= 5 && minute < 10) {
+            first_bytes += megabytes(use.private_bytes);
+            first_handles += use.handles;
+            ++first_count;
+        } else if (minute >= end - 5) {
+            last_bytes += megabytes(use.private_bytes);
+            highest.handles = std::max(highest.handles, use.handles);
+            ++last_count;
+        }
+    }
+    if (first_count == 0 || last_count == 0) {
+        return result;
+    }
+    result.judged = true;
+    result.megabytes_gained = last_bytes / last_count - first_bytes / first_count;
+    result.handles_gained = highest.handles - first_handles / first_count;
+    result.good = result.megabytes_gained <= kMostMegabytesGained && result.handles_gained <= kMostHandlesGained;
+    return result;
+}
 
 bool close_capture(wc_capture*& capture) {
     wc_error error;

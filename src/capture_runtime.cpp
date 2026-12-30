@@ -142,7 +142,7 @@ RuntimeCatalog Capture::catalog_locked() const {
             // The id is the place in the joined list, so two kinds can never share one.
             result.devices.push_back(RuntimeDevice{
                 kind, static_cast<std::uint64_t>(result.devices.size()) + 1U, std::move(device.name),
-                device.identity});
+                device.identity, device.identity_kind});
         }
         // Keep the first problem, unless a later one is permanent.
         if (!part.status && (result.status || (part.status.error == SourceError::restart_required &&

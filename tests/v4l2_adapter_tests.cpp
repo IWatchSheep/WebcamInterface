@@ -32,10 +32,10 @@ struct Picture {
     std::uint32_t field{V4L2_FIELD_NONE};
 };
 
-// One camera at "/dev/v4l/by-id/one", and devices that only look like cameras.
+// One camera at "/dev/video0", and devices that only look like cameras.
 class FakeV4l2 final : public V4l2Api {
 public:
-    std::vector<std::string> paths{"/dev/v4l/by-id/one"};
+    std::vector<std::string> paths{"/dev/video0"};
     std::map<std::string, int> open_errors;
     std::set<std::string> metadata_devices;
     std::vector<std::pair<std::uint32_t, std::vector<Size>>> formats{
@@ -46,6 +46,8 @@ public:
     std::uint32_t encoding{V4L2_YCBCR_ENC_DEFAULT};
     std::uint32_t quantization{V4L2_QUANTIZATION_DEFAULT};
     std::uint32_t extra_row_bytes{};
+    std::map<std::string, DeviceFacts> details; // By path
+    std::map<std::string, std::string> ports;
     v4l2_pix_format chosen{};
     v4l2_fract chosen_interval{};
 
@@ -95,6 +97,16 @@ public:
         misused_ = misused_ || files_.erase(file) != 1;
         streaming_ = false;
         queue_.clear();
+    }
+    DeviceFacts facts(int file) override {
+        std::lock_guard lock(gate_);
+        const auto& path = files_.at(file);
+        const auto known = details.find(path);
+        DeviceFacts result = known == details.end() ? DeviceFacts{} : known->second;
+        if (result.attachment.empty()) {
+            result.attachment = "first " + path;
+        }
+        return result;
     }
     void* map(int, std::size_t length, std::int64_t offset) noexcept override {
         std::lock_guard lock(gate_);
@@ -147,6 +159,8 @@ public:
         case VIDIOC_QUERYCAP: {
             auto& value = *static_cast<v4l2_capability*>(argument);
             std::strcpy(reinterpret_cast<char*>(value.card), "Fake camera");
+            const auto port = ports.find(path->second);
+            std::strcpy(reinterpret_cast<char*>(value.bus_info), port == ports.end() ? "usb-1" : port->second.c_str());
             value.capabilities = V4L2_CAP_DEVICE_CAPS | V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING;
             value.device_caps = V4L2_CAP_STREAMING | (metadata ? V4L2_CAP_META_CAPTURE : V4L2_CAP_VIDEO_CAPTURE);
             return 0;
@@ -305,7 +319,7 @@ void test_listing() {
     const auto api = std::make_shared<FakeV4l2>();
     TestService service(make_v4l2_platform(api));
     // The metadata file of the same webcam and a device in use elsewhere are left out.
-    api->paths = {"/dev/v4l/by-id/one", "/dev/video1", "/dev/video2"};
+    api->paths = {"/dev/video0", "/dev/video1", "/dev/video2"};
     api->metadata_devices = {"/dev/video1"};
     api->open_errors["/dev/video2"] = -EBUSY;
     auto catalog = enumerate_devices(service);
@@ -315,7 +329,7 @@ void test_listing() {
     CHECK_EQ(api->stream_starts(), 0);
     api->check_all_closed();
     // No permission is a reason, not an empty list.
-    api->open_errors["/dev/v4l/by-id/one"] = -EACCES;
+    api->open_errors["/dev/video0"] = -EACCES;
     catalog = enumerate_devices(service);
     CHECK(catalog.state == CatalogState::failed);
     CHECK_EQ(catalog.status.native_code, -EACCES);
@@ -323,6 +337,76 @@ void test_listing() {
     api->paths.clear();
     catalog = enumerate_devices(service);
     CHECK(catalog.state == CatalogState::ready && catalog.devices.empty());
+}
+
+void test_identity() {
+    const auto api = std::make_shared<FakeV4l2>();
+    TestService service(make_v4l2_platform(api));
+    const std::string one = "/dev/video0";
+    const std::string two = "/dev/video1";
+    const auto list = [&](std::vector<std::string> paths) {
+        api->paths = std::move(paths);
+        auto catalog = enumerate_devices(service);
+        CHECK(catalog.state == CatalogState::ready && catalog.devices.size() == api->paths.size());
+        return catalog.devices;
+    };
+    // Without a serial number, the port and the model decide, not the name of the device file.
+    api->ports = {{one, "usb-1.1"}, {two, "usb-1.2"}};
+    const auto first = list({one, two});
+    CHECK(first[0].identity_kind == IdentityKind::place && first[1].identity_kind == IdentityKind::place);
+    CHECK(first[0].identity != first[1].identity);
+    // The same camera got another number, and another camera got its old one.
+    api->ports = {{one, "usb-1.2"}, {two, "usb-1.1"}};
+    const auto swapped = list({one, two});
+    CHECK(swapped[0].identity == first[1].identity && swapped[1].identity == first[0].identity);
+    // Another model in the same port.
+    api->details[one].product = "other";
+    CHECK(list({one})[0].identity != swapped[0].identity);
+
+    // A serial number is recognised in every port.
+    api->details[one] = {"", "1234", "5678", "Serial-A", "00", "0"};
+    const auto serial = list({one})[0];
+    CHECK(serial.identity_kind == IdentityKind::device);
+    api->ports[one] = "usb-7";
+    CHECK(list({one})[0].identity == serial.identity);
+    // Upper and lower case are different numbers here.
+    api->details[one].serial = "serial-a";
+    CHECK(list({one})[0].identity != serial.identity);
+    // Two cameras with the same number: it proves nothing, so the ports decide.
+    api->details[two] = api->details[one];
+    const auto twins = list({one, two});
+    CHECK(twins[0].identity_kind == IdentityKind::place && twins[1].identity_kind == IdentityKind::place);
+    CHECK(twins[0].identity != twins[1].identity);
+    // Nothing to go by means unknown.
+    api->details.clear();
+    api->ports[one] = "";
+    const auto unknown = list({one})[0];
+    CHECK(unknown.identity_kind == IdentityKind::unknown && unknown.identity == DeviceIdentity{});
+    api->check_all_closed();
+}
+
+// Between the list and the start, another camera took over the path.
+void test_replaced() {
+    const auto api = std::make_shared<FakeV4l2>();
+    TestService service(make_v4l2_platform(api));
+    const auto listed = enumerate_devices(service).devices.front();
+    api->details["/dev/video0"].attachment = "second";
+    CHECK(service.start(listed.token, {}));
+    auto failed = wait_for_failure(service, *api);
+    CHECK_EQ(failed.native_code, -ESTALE);
+    CHECK(failed.message.find("List the devices again.") != std::string::npos);
+    CHECK_EQ(api->stream_starts(), 0);
+    CHECK_EQ(api->chosen.width, 0U); // It was not even set up
+    // Unplugged and nothing in its place.
+    api->open_errors["/dev/video0"] = -ENOENT;
+    CHECK(service.start(listed.token, {}));
+    CHECK_EQ(wait_for_failure(service, *api).native_code, -ENODEV);
+    // A new list works.
+    api->open_errors.clear();
+    const auto session = start_with(service);
+    api->send(kGrey);
+    static_cast<void>(next_frame(service));
+    stop_all(service, *api, session);
 }
 
 void test_mode_choice() {
@@ -563,6 +647,8 @@ void test_mjpeg() {
 int main(int argc, char** argv) {
     const TestCase tests[] = {
         TestCase{"V4L2.Listing", test_listing},
+        TestCase{"V4L2.Identity", test_identity},
+        TestCase{"V4L2.Replaced", test_replaced},
         TestCase{"V4L2.ModeChoice", test_mode_choice},
         TestCase{"V4L2.Frames", test_frames},
         TestCase{"V4L2.Colour", test_colour},

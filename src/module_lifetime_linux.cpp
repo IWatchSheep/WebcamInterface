@@ -3,6 +3,7 @@
 #include "process_runtime.hpp"
 
 #include <dlfcn.h>
+#include <link.h>
 
 #include <cerrno>
 #include <cstddef>
@@ -15,15 +16,23 @@ namespace {
 [[nodiscard]] std::int32_t pin_module() noexcept {
     static int anchor{};
     Dl_info info{};
-    if (::dladdr(&anchor, &info) == 0 || info.dli_fname == nullptr) {
+    link_map* own{};
+    if (::dladdr1(&anchor, &info, reinterpret_cast<void**>(&own), RTLD_DL_LINKMAP) == 0 || own == nullptr) {
         return -ENOENT;
     }
-    // A program that contains the library itself needs no pin, and cannot be opened this way.
-    void* const module = ::dlopen(info.dli_fname, RTLD_NOW | RTLD_NOLOAD | RTLD_NODELETE);
-    if (module != nullptr) {
-        ::dlclose(module);
+    // The main program has no name here. It cannot be unloaded, so it needs no pin.
+    if (own->l_name == nullptr || own->l_name[0] == '\0') {
+        return 0;
     }
-    return 0;
+    void* const module = ::dlopen(own->l_name, RTLD_NOW | RTLD_NOLOAD | RTLD_NODELETE);
+    if (module == nullptr) {
+        return -ELIBACC;
+    }
+    // The name must have led to this library and not to another one.
+    link_map* pinned{};
+    const bool same = ::dlinfo(module, RTLD_DI_LINKMAP, &pinned) == 0 && pinned == own;
+    ::dlclose(module);
+    return same ? 0 : -ELIBACC;
 }
 
 [[nodiscard]] std::unique_ptr<ICaptureSource> make_source(SourceKind kind) {

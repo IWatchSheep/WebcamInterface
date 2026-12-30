@@ -21,6 +21,13 @@
 
 namespace webcam_interface::native {
 
+// The identity of a camera, from the device path that Windows gives it.
+struct LinkIdentity {
+    DeviceIdentity identity{};
+    IdentityKind kind{};
+};
+[[nodiscard]] LinkIdentity identify_link(std::wstring link) noexcept;
+
 // Everything needed to interpret one frame. It is built completely and replaced as one unit.
 struct FrameFormat {
     CameraFormat delivered{CameraFormat::other};

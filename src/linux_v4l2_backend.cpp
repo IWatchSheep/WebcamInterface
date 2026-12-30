@@ -9,6 +9,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -16,8 +17,8 @@
 #include <condition_variable>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
-#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <system_error>
@@ -34,31 +35,13 @@ class SystemV4l2Api final : public V4l2Api {
 public:
     std::vector<std::string> device_paths() override {
         namespace fs = std::filesystem;
-        // One entry for each device file, with its most stable name. by-id survives another port.
-        std::map<std::string, std::string> stable;
-        for (const char* const folder : {"/dev/v4l/by-id", "/dev/v4l/by-path"}) {
-            std::error_code error;
-            std::vector<std::string> links;
-            for (fs::directory_iterator entry(folder, error), end; !error && entry != end; entry.increment(error)) {
-                links.push_back(entry->path().string());
-            }
-            std::sort(links.begin(), links.end());
-            for (const auto& link : links) {
-                if (const auto target = fs::canonical(link, error); !error) {
-                    stable.emplace(target.string(), link);
-                }
-                error.clear();
-            }
-        }
         std::vector<std::pair<int, std::string>> found;
         std::error_code error;
         for (fs::directory_iterator entry("/dev", error), end; !error && entry != end; entry.increment(error)) {
             const auto name = entry->path().filename().string();
             if (name.size() > 5 && name.size() < 10 && name.compare(0, 5, "video") == 0 &&
                 std::all_of(name.begin() + 5, name.end(), [](char c) { return c >= '0' && c <= '9'; })) {
-                const auto path = entry->path().string();
-                const auto better = stable.find(path);
-                found.emplace_back(std::stoi(name.substr(5)), better == stable.end() ? path : better->second);
+                found.emplace_back(std::stoi(name.substr(5)), entry->path().string());
             }
         }
         std::sort(found.begin(), found.end());
@@ -73,6 +56,38 @@ public:
         return file < 0 ? -errno : file;
     }
     void close_device(int file) noexcept override { ::close(file); }
+    DeviceFacts facts(int file) override {
+        struct stat status{};
+        if (::fstat(file, &status) < 0) {
+            return {};
+        }
+        DeviceFacts result;
+        // The file number is new for each device file the kernel creates. The device number is not.
+        result.attachment = std::to_string(status.st_dev) + ':' + std::to_string(status.st_ino) + ':' +
+            std::to_string(status.st_rdev);
+        namespace fs = std::filesystem;
+        const auto read = [](const fs::path& path) {
+            std::string line;
+            std::ifstream stream(path);
+            std::getline(stream, line);
+            return line;
+        };
+        const auto entry = fs::path("/sys/dev/char") /
+            (std::to_string(major(status.st_rdev)) + ':' + std::to_string(minor(status.st_rdev)));
+        result.index = read(entry / "index");
+        std::error_code error;
+        const auto part = fs::canonical(entry / "device", error);
+        if (!error) {
+            result.part = read(part / "bInterfaceNumber");
+            if (!result.part.empty()) {
+                const auto usb = part.parent_path();
+                result.vendor = read(usb / "idVendor");
+                result.product = read(usb / "idProduct");
+                result.serial = read(usb / "serial");
+            }
+        }
+        return result;
+    }
     int control(int file, unsigned long request, void* argument) noexcept override {
         int result{};
         do {
@@ -147,12 +162,43 @@ public:
     return result;
 }
 
+template <std::size_t Size>
+[[nodiscard]] std::string text_of(const __u8 (&field)[Size]) {
+    const auto* const text = reinterpret_cast<const char*>(field);
+    return {text, ::strnlen(text, Size)};
+}
+
+[[nodiscard]] DeviceIdentity hash_of(std::initializer_list<std::string_view> parts) {
+    std::string text;
+    for (const auto part : parts) {
+        text.append(part).push_back('\0'); // Keeps "ab" + "c" apart from "a" + "bc"
+    }
+    return make_device_identity(std::as_bytes(std::span{text}));
+}
+
+void identify_by_place(NativeDevice& device, const v4l2_capability& capability, const DeviceFacts& facts) {
+    const auto port = text_of(capability.bus_info);
+    device.identity = port.empty() ? DeviceIdentity{}
+        : hash_of({"v4l2 place", port, text_of(capability.driver), text_of(capability.card), facts.vendor,
+              facts.product, facts.part, facts.index});
+    device.identity_kind = port.empty() ? IdentityKind::unknown : IdentityKind::place;
+}
+
+void identify(NativeDevice& device, const v4l2_capability& capability, const DeviceFacts& facts) {
+    if (facts.serial.empty() || facts.vendor.empty() || facts.product.empty()) {
+        identify_by_place(device, capability, facts);
+        return;
+    }
+    device.identity = hash_of({"v4l2 serial", facts.vendor, facts.product, facts.serial, facts.part, facts.index});
+    device.identity_kind = IdentityKind::device;
+}
+
 // Follows the same asynchronous rules as the Windows reader: one read at a time, completed on
 // another thread, and Flush cancels a read that has not completed.
 class V4l2Session final : public NativeCaptureSession {
 public:
-    V4l2Session(std::shared_ptr<V4l2Api> api, std::string path, const CaptureOptions& options)
-        : api_(std::move(api)), path_(std::move(path)), options_(options) {}
+    V4l2Session(std::shared_ptr<V4l2Api> api, std::string path, std::string attachment, const CaptureOptions& options)
+        : api_(std::move(api)), path_(std::move(path)), attachment_(std::move(attachment)), options_(options) {}
     ~V4l2Session() override {
         join();
         close_all();
@@ -166,8 +212,17 @@ public:
             return stopped();
         }
         file_ = api_->open_device(path_);
+        if (file_ == -ENOENT || file_ == -ENODEV || file_ == -ENXIO) {
+            return NativeStatus::failure(-ENODEV, "The camera is no longer connected.");
+        }
         if (file_ < 0) {
             return failure(file_, "Opening the camera");
+        }
+        // The path may lead to another camera by now. The open file cannot change any more, so what is
+        // true here stays true. Nothing has been asked of the camera yet.
+        if (attachment_.empty() || api_->facts(file_).attachment != attachment_) {
+            return NativeStatus::failure(-ESTALE,
+                "The camera was plugged in again or replaced after it was listed. List the devices again.");
         }
         v4l2_capability capability{};
         if (const int code = api_->control(file_, VIDIOC_QUERYCAP, &capability); code < 0) {
@@ -600,6 +655,7 @@ private:
 
     std::shared_ptr<V4l2Api> api_;
     std::string path_;
+    std::string attachment_;
     CaptureOptions options_;
     V4l2FrameFormat format_;
     std::vector<Buffer> buffers_;
@@ -628,6 +684,7 @@ public:
     // Asks each device for its name. This does not start the camera.
     BackendResult<std::vector<NativeDevice>> enumerate_video_devices() override {
         std::vector<NativeDevice> devices;
+        std::vector<std::pair<v4l2_capability, DeviceFacts>> details;
         int refused{};
         for (const auto& path : api_->device_paths()) {
             const int file = api_->open_device(path);
@@ -642,13 +699,36 @@ public:
             // One webcam often has a second device file, which only gives metadata.
             const bool camera = code >= 0 && can_stream(capability) &&
                 api_->control(file, VIDIOC_ENUM_FMT, &format) >= 0;
+            DeviceFacts facts;
+            try {
+                facts = camera ? api_->facts(file) : DeviceFacts{};
+            } catch (...) {
+                api_->close_device(file);
+                throw;
+            }
             api_->close_device(file);
             if (!camera) {
                 continue;
             }
-            const auto* const card = reinterpret_cast<const char*>(capability.card);
-            std::string name(card, ::strnlen(card, sizeof(capability.card)));
-            devices.push_back(NativeDevice{name.empty() ? "Video capture device" : std::move(name), widen(path)});
+            auto name = text_of(capability.card);
+            NativeDevice device{name.empty() ? "Video capture device" : std::move(name), widen(path)};
+            identify(device, capability, facts);
+            device.attachment = facts.attachment;
+            devices.push_back(std::move(device));
+            details.emplace_back(capability, std::move(facts));
+        }
+        // Two cameras with one serial number: the number proves nothing, so the port has to.
+        std::vector<bool> shared(devices.size());
+        for (std::size_t i = 0; i < devices.size(); ++i) {
+            for (std::size_t other = 0; other < devices.size(); ++other) {
+                shared[i] = shared[i] || (other != i && devices[i].identity_kind == IdentityKind::device &&
+                    devices[i].identity == devices[other].identity);
+            }
+        }
+        for (std::size_t i = 0; i < devices.size(); ++i) {
+            if (shared[i]) {
+                identify_by_place(devices[i], details[i].first, details[i].second);
+            }
         }
         if (devices.empty() && refused != 0) {
             return {std::nullopt, NativeStatus::failure(refused,
@@ -660,7 +740,7 @@ public:
     [[nodiscard]] std::unique_ptr<NativeCaptureSession> create_session(
         const NativeDevice& device, const CaptureOptions& options, NativeStatus& status) override {
         status = NativeStatus::success();
-        return std::make_unique<V4l2Session>(api_, narrow(device.symbolic_link), options);
+        return std::make_unique<V4l2Session>(api_, narrow(device.symbolic_link), device.attachment, options);
     }
 
 private:

@@ -356,6 +356,8 @@ wc_result WC_CALL wc_get_device(wc_capture* capture, uint64_t catalog_id, uint32
         if (out_device->struct_size > kDeviceSize10) {
             static_assert(std::tuple_size_v<DeviceIdentity> == WC_IDENTITY_BYTES);
             std::memcpy(out_device->identity, device.identity.data(), WC_IDENTITY_BYTES);
+            out_device->identity_kind = static_cast<wc_identity_kind>(device.identity_kind);
+            out_device->reserved_2 = 0;
         }
         return report(error, WC_OK);
     });

@@ -178,6 +178,7 @@ void test_device_identity() {
     CHECK(std::strcmp(first.name, second.name) == 0);
     CHECK(!same(first, second) && !same(first, pattern) && !same(second, pattern));
     CHECK(hex(first.identity) != std::string(64, '0'));
+    CHECK(first.identity_kind == WC_IDENTITY_DEVICE && pattern.identity_kind == WC_IDENTITY_DEVICE);
     // The same in another list and in another capture.
     catalog = wait_for_list(capture, WC_ENUMERATE_CAMERAS);
     CHECK(same(first, device_at(capture, catalog, 0)) && same(second, device_at(capture, catalog, 1)));

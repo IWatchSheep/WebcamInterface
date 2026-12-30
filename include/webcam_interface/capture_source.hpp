@@ -49,6 +49,7 @@ struct SourceDevice {
     std::uint64_t source_device_id{}; // Valid only in this source's catalog that listed it
     std::string name;
     DeviceIdentity identity{};
+    IdentityKind identity_kind{};
 };
 
 struct SourceCatalog {

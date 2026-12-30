@@ -1218,8 +1218,9 @@ private:
             if (name.empty()) {
                 name = "Video capture device";
             }
-            devices.push_back(NativeDevice{
-                std::move(name), std::wstring(symbolic_link.get(), link_length)});
+            std::wstring link(symbolic_link.get(), link_length);
+            const auto [identity, identity_kind] = identify_link(link);
+            devices.push_back(NativeDevice{std::move(name), std::move(link), identity, identity_kind});
         }
         return {std::move(devices), NativeStatus::success()};
     }

@@ -234,7 +234,9 @@ BackendResult<std::vector<NativeDevice>> PreviewPlatform::enumerate_video_device
             }
         }
     }
-    result.value->push_back(NativeDevice{"Test pattern (no camera)", kTestPatternLink});
+    const std::wstring link = kTestPatternLink;
+    result.value->push_back(NativeDevice{"Test pattern (no camera)", link,
+        make_device_identity(std::as_bytes(std::span{link})), IdentityKind::device});
     return result;
 }
 
