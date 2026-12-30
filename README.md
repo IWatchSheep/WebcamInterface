@@ -142,15 +142,15 @@ If your program must not wait for the camera to close, call `wc_retire` instead 
 
 **Checked by automatic tests, without a camera:** listing and choosing devices, starting, stopping and starting again, lost and frozen cameras, cameras that never answer, colour conversion, the C interface and the DLL. Real Media Foundation reads generated YUY2, NV12 and MJPEG files. RGB32 is tested with simulated frames. The viewer's window is tested with fake cameras.
 
-**Checked on Linux, with a virtual camera only:** Ubuntu 26.04 in an emulated PC, with the `vivid` camera of the Linux kernel. Colours were right in YUY2, NV12 and RGB32. Ten starts in a row, a busy camera, and unplugging and plugging in again worked. The viewer showed the picture on X11. No real camera, no MJPEG camera and no Wayland desktop has been tried on Linux.
+**Checked on Linux, with a virtual camera only:** Ubuntu 26.04 in an emulated PC, with the `vivid` camera of the Linux kernel. Colours were right in YUY2, NV12 and RGB32. Ten starts in a row, a busy camera, unplugging and plugging in again, and refusing a replaced camera worked. The viewer showed the picture on X11. No real camera, no MJPEG camera and no Wayland desktop has been tried on Linux.
 
 **Checked with a real camera, but only in the older Godot version:** one USB webcam on one PC (640x480, YUY2, 30 fps).
 
-**First test with a real camera in this version:** one USB webcam delivered frames for 3 seconds (640x480, YUY2) and closed properly. It needed `assume_progressive`, and sent 15 instead of the offered 30 frames per second. The cause is not known yet. See [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md).
+**First test with a real camera in this version:** one USB webcam delivered frames for 3 seconds (640x480, YUY2) and closed properly. The packaged viewer then showed its live picture, tried by hand. The camera needs `assume_progressive`, and sends 15 instead of the offered 30 frames per second. A tool that does not use this library measured the same rate, so the library is not the cause. The camera, its driver and the PC are still open. See [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md).
 
 **Not checked yet with a real camera in this version:**
 
-- The viewer with a real camera, so colours and movement have not been judged
+- Colours and movement, judged by eye
 - Stopping and starting again in the same program
 - Unplugging the camera while it runs and plugging it back in
 - A camera that another program is using, or that Windows privacy settings block

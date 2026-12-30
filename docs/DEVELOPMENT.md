@@ -81,17 +81,36 @@ ASAN_OPTIONS=detect_leaks=0 ctest --test-dir build-asan -E "SDK|DLL.Exports" --o
 
 Leaks are not checked, because some tests leave a capture behind on purpose. The `SDK` and `DLL.Exports` tests expect a normal build. Use `-fsanitize=thread` to look for data races.
 
+The viewer needs care with `-fsanitize=thread`, because Qt from Ubuntu is not built for it. A program with one Qt button or list and nothing of this project already crashes there, so set `QT_STYLE_OVERRIDE=windows`. Qt's own threads are then reported as races. A suppression file with `called_from_lib:libQt6Core.so` (the same for `Gui` and `Widgets`) and `thread:libQt6Core.so` hides these and keeps the ones in this project visible. Tests that need 30 pictures per second fail when the computer is too slow for the sanitizer.
+
+`DLL.LoadAndUnload` replaces `dlopen` to prove that nothing starts when the library cannot be kept loaded.
+
 To try it without a camera, load the kernel's virtual one with `sudo modprobe vivid n_devs=1`, then run `capture_probe --camera vivid --assume-progressive`. `v4l2-ctl -d /dev/video0 -c disconnect=1` unplugs it.
 
 ## The interface
 
-`wc_device.identity` is a SHA-256 hash of the system's device path, so it recognises a camera without revealing the path. `tests/abi_1_0` holds the header of interface 1.0 and a program that uses it. **Never change these files:** they prove that old programs still work. `WebcamInterface_ABI_1_0` beside the project folder holds that program as it was built then. Copy the new DLL to it and run it before each release.
+`wc_device.identity` recognises a camera again, and `identity_kind` says how far to trust it:
+
+| Kind | Windows | Linux |
+|---|---|---|
+| `WC_IDENTITY_DEVICE` | The device path holds the camera's own serial number | USB maker, model and serial number |
+| `WC_IDENTITY_PLACE` | Any other device path, which Windows makes up from the model and the port. Most webcams | Port, driver, name and model. Also when two cameras in the list have the same serial number |
+| `WC_IDENTITY_UNKNOWN` | Never | The driver names no port |
+
+The name of a device file, such as `/dev/video0`, is never part of it. Identities are hashes, so they reveal none of this. **No identity is proof:** some makers give every camera the same serial number.
+
+A selection is stricter. On Linux it remembers the device file itself, and the start is refused with `WC_ERROR_STALE_SELECTION` when the camera was plugged in again or replaced after the list was made. The check uses the file that is already open, so nothing can change after it. On Windows the start uses the full device path, and there is no such check for the same model in the same port.
+
+`tests/abi_1_0` holds the header of interface 1.0 and a program that uses it. **Never change these files:** they prove that old programs still work. `WebcamInterface_ABI_1_0` beside the project folder holds that program as it was built then. Copy the new DLL to it and run it before each release.
 
 ## Make the release files
 
 ```powershell
 cmake -DBUILD=build -DOUTPUT=out/release -P tools/make_sdk.cmake
+cmake -DBUILD=build -DOUTPUT=out/release -P tools/make_testkit.cmake
 ```
+
+The second command collects the kit for tests on another PC from the finished ZIPs. Its texts and scripts are in `testkit`.
 
 ## How the DLL ends safely
 

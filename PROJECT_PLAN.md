@@ -2,6 +2,8 @@
 
 **Status:** 2026-12-30. The Author asked Claude to work through all milestones alone, without the approvals and ChatGPT reviews between them. Every part that needs no real camera is written and tested. **No milestone from 2 on is finished before its hardware tests are done.** Nothing is committed or published.
 
+Later on 2026-12-30: ChatGPT reviewed the whole package and approved the architecture. Final hardware tests and the release are not approved. Its eight findings are worked in. The Author saw live video from the real camera in the packaged viewer.
+
 2026-12-29: The eight milestones and decisions D1 to D4 are approved with refinements, which are included here. Milestone 3 does not start before the results of Milestone 2 have been reviewed and approved.
 
 ## 1. Direction
@@ -34,8 +36,8 @@ WebcamInterface is an independent C++20 webcam library with a plain C interface.
 | 1 | Review fixes | | Done, not committed yet |
 | 2 | Real webcam validation on Windows | 1, permission for each camera test | Probe options done. H1 misses the rate limit, H2 to H7 not run, see `docs/HARDWARE_TESTS.md` |
 | 3 | Viewer: first window with the test pattern | 2 reviewed and approved | Written, automatic tests pass. Display scaling not judged by eye |
-| 4 | Viewer: cameras, errors and settings | 3 | Written, automatic tests pass. H8 to H11 not run |
-| 5 | SDK 1.0 for Windows | 4 | Written, automatic tests pass. H12 not run, not published |
+| 4 | Viewer: cameras, errors and settings | 3 | Written, automatic tests pass. Live video seen by the Author. H8 to H11 not run |
+| 5 | SDK 1.0 for Windows | 4 | Written, automatic tests pass. H12 (a PC without Visual Studio) not run, not published |
 | 6 | `WebcamInterfaceExample` repository | 5 | Written in a local folder, tests pass. H13 not run, not on GitHub |
 | 7 | Linux: library with V4L2 | 6 | Written, tested with a virtual camera. No real Linux PC yet |
 | 8 | Linux: viewer, SDK and example | 7 | Works on Ubuntu 26.04 with X11 in an emulated PC. Wayland and real cameras not tried |
@@ -88,7 +90,7 @@ Proves the library with a real camera before anything is built on it.
 
 - H1 to H7 have a recorded result and meet the limits below. A limit is changed only with the Author's approval and a written reason, never quietly after a failure.
 - Losing the camera is reported as `WC_ERROR_SOURCE_LOST`, and a new listing and start then work in the same process.
-- The Author sees the camera light go off after every stop. No tool can check this.
+- With a camera that has an indicator light, the Author sees it go off after every stop. Not applicable to the "USB 2.0 Camera", which has none (Author, 2026-12-30).
 
 **Automatic tests:** the full suite, plus one test for each problem the hardware shows.
 
@@ -201,6 +203,8 @@ A small window that shows the test pattern. It never touches a camera, so the dr
 - The viewer is a separate ZIP with its Qt files and licence texts.
 
 **Automatic tests:** `SDK.Consumer`, `SDK.ConsumerAfterMove`, `SDK.Contents`, `DLL.ExportsAndDependencies`.
+
+**Second PC:** the Author has a second physical PC for independent tests. Part A of `testkit/TESTING_GUIDE.md` is done there before Visual Studio, CLion or Qt is installed. `tools/make_testkit.cmake` collects the kit. The main PC stays the development machine. Windows Sandbox, Hyper-V and other changes to its virtualization, boot or power settings are not allowed, because they broke its sleep function before.
 
 **Manual hardware tests:** H12, the SDK's `capture_probe` and the viewer ZIP on a Windows PC or account without Visual Studio, first with the test pattern and then with a camera.
 
