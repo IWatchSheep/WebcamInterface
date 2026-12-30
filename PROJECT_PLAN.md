@@ -1,6 +1,8 @@
 # Project plan: WebcamInterface
 
-**Status:** 2026-12-29. The eight milestones and decisions D1 to D4 are approved with refinements, which are included here. Milestone 3 does not start before the results of Milestone 2 have been reviewed and approved.
+**Status:** 2026-12-30. The Author asked Claude to work through all milestones alone, without the approvals and ChatGPT reviews between them. Every part that needs no real camera is written and tested. **No milestone from 2 on is finished before its hardware tests are done.** Nothing is committed or published.
+
+2026-12-29: The eight milestones and decisions D1 to D4 are approved with refinements, which are included here. Milestone 3 does not start before the results of Milestone 2 have been reviewed and approved.
 
 ## 1. Direction
 
@@ -29,14 +31,14 @@ WebcamInterface is an independent C++20 webcam library with a plain C interface.
 
 | # | Milestone | Needs | State |
 |---|---|---|---|
-| 1 | Review fixes | | Implemented, not committed yet |
-| 2 | Real webcam validation on Windows | 1, permission for each camera test | Started: H1 delivers frames but misses the rate limit, see `docs/HARDWARE_TESTS.md` |
-| 3 | Viewer: first window with the test pattern | 2 reviewed and approved | Not started |
-| 4 | Viewer: cameras, errors and settings | 3 | Not started |
-| 5 | SDK 1.0 for Windows | 4 | Not started |
-| 6 | `WebcamInterfaceExample` repository | 5 | Not started |
-| 7 | Linux: library with V4L2 | 6 | Not started |
-| 8 | Linux: viewer, SDK and example | 7 | Not started |
+| 1 | Review fixes | | Done, not committed yet |
+| 2 | Real webcam validation on Windows | 1, permission for each camera test | Probe options done. H1 misses the rate limit, H2 to H7 not run, see `docs/HARDWARE_TESTS.md` |
+| 3 | Viewer: first window with the test pattern | 2 reviewed and approved | Written, automatic tests pass. Display scaling not judged by eye |
+| 4 | Viewer: cameras, errors and settings | 3 | Written, automatic tests pass. H8 to H11 not run |
+| 5 | SDK 1.0 for Windows | 4 | Written, automatic tests pass. H12 not run, not published |
+| 6 | `WebcamInterfaceExample` repository | 5 | Written in a local folder, tests pass. H13 not run, not on GitHub |
+| 7 | Linux: library with V4L2 | 6 | Written, tested with a virtual camera. No real Linux PC yet |
+| 8 | Linux: viewer, SDK and example | 7 | Works on Ubuntu 26.04 with X11 in an emulated PC. Wayland and real cameras not tried |
 
 ## 3. Milestones
 

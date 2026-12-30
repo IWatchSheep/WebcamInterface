@@ -1,13 +1,14 @@
-# Webcam Interface for Windows
+# Webcam Interface
 
-A library that reads live webcam video on Windows. It is written in C++20 and offers a plain C interface in one DLL, so C, C++ and most other languages can use it. It does not depend on any game engine.
+A library that reads live webcam video on Windows, and on Linux as an early version. It is written in C++20 and offers a plain C interface in one DLL, so C, C++ and most other languages can use it. It does not depend on any game engine.
 
 - Lists your cameras and starts or stops the one you choose
-- Reads YUY2, NV12, MJPEG and RGB32 video through Windows Media Foundation
+- Reads YUY2, NV12, MJPEG and RGB32 video through Windows Media Foundation, or V4L2 on Linux
 - Gives you plain RGBA pictures, always the newest one
 - Never makes your program wait for a camera
 - Reports a lost camera and lets you start again (tested with simulated cameras only, see [Test status](#test-status))
 - Has a built-in test pattern, so you can try it without a camera
+- Comes with **Webcam Viewer**, a small window that shows the picture. See [docs/VIEWER.md](docs/VIEWER.md)
 
 **Looking for the Godot version?** It is no longer developed here, but it still works. Get it from the [v0.1.0 release](https://github.com/IWatchSheep/godot-webcam-windows-preview/releases/tag/v0.1.0).
 
@@ -28,6 +29,17 @@ ctest --test-dir build -C Release -j 3 --output-on-failure
 ```
 
 The tests never list or open a real camera. For an older Visual Studio, change the `-G` name; CMake 3.20 is then enough.
+
+**On Ubuntu 26.04:**
+
+```sh
+sudo apt install g++ make cmake pkg-config libturbojpeg0-dev
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWEBCAM_LINUX_MJPEG=ON
+cmake --build build --parallel
+ctest --test-dir build -j 3 --output-on-failure
+```
+
+Without `WEBCAM_LINUX_MJPEG=ON`, the library needs no extra package but cannot read MJPEG cameras. Your user must be in the group `video` to use a camera.
 
 ## Try it
 
@@ -53,10 +65,10 @@ The second command turns the camera on for about 3 seconds. Pictures are not sav
 Put the files you need into one folder:
 
 ```powershell
-cmake --install build --config Release --prefix out/sdk
+cmake --install build --config Release --prefix out/sdk --component sdk
 ```
 
-Add `include` to your include folders, link `lib/webcam_interface.lib`, and keep `bin/webcam_interface.dll` next to your program. This C program runs the test pattern and prints the size of each picture:
+CMake projects can then use `find_package(WebcamInterface)`, see [docs/SDK.md](docs/SDK.md). Otherwise, add `include` to your include folders, link `lib/webcam_interface.lib`, and keep `bin/webcam_interface.dll` next to your program. This C program runs the test pattern and prints the size of each picture:
 
 ```c
 #include <webcam_interface/capture_api.h>
@@ -128,7 +140,9 @@ If your program must not wait for the camera to close, call `wc_retire` instead 
 
 ## Test status
 
-**Checked by automatic tests, without a camera:** listing and choosing devices, starting, stopping and starting again, lost and frozen cameras, cameras that never answer, colour conversion, the C interface and the DLL. Real Media Foundation reads generated YUY2, NV12 and MJPEG files. RGB32 is tested with simulated frames.
+**Checked by automatic tests, without a camera:** listing and choosing devices, starting, stopping and starting again, lost and frozen cameras, cameras that never answer, colour conversion, the C interface and the DLL. Real Media Foundation reads generated YUY2, NV12 and MJPEG files. RGB32 is tested with simulated frames. The viewer's window is tested with fake cameras.
+
+**Checked on Linux, with a virtual camera only:** Ubuntu 26.04 in an emulated PC, with the `vivid` camera of the Linux kernel. Colours were right in YUY2, NV12 and RGB32. Ten starts in a row, a busy camera, and unplugging and plugging in again worked. The viewer showed the picture on X11. No real camera, no MJPEG camera and no Wayland desktop has been tried on Linux.
 
 **Checked with a real camera, but only in the older Godot version:** one USB webcam on one PC (640x480, YUY2, 30 fps).
 
@@ -136,10 +150,11 @@ If your program must not wait for the camera to close, call `wc_retire` instead 
 
 **Not checked yet with a real camera in this version:**
 
-- Showing the picture, so colours and movement have not been judged
+- The viewer with a real camera, so colours and movement have not been judged
 - Stopping and starting again in the same program
 - Unplugging the camera while it runs and plugging it back in
 - A camera that another program is using, or that Windows privacy settings block
+- The ready-made ZIP files on a PC without Visual Studio
 - Real NV12, MJPEG and RGB32 cameras, more than one camera, and long sessions
 
 ## Good to know
@@ -154,4 +169,4 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for how it works.
 
 ## Licence
 
-This project is released into the public domain under [The Unlicense](LICENSE). You can use, change, share and sell it freely, and you do not have to give credit. It includes no third-party code.
+This project is released into the public domain under [The Unlicense](LICENSE). You can use, change, share and sell it freely, and you do not have to give credit. It includes no third-party code. The viewer uses Qt, which has its own licence, see [docs/VIEWER.md](docs/VIEWER.md).
