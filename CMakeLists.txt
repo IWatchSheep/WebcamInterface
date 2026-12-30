@@ -143,6 +143,19 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
     target_compile_features(capture_probe PRIVATE cxx_std_20)
     set_target_properties(capture_probe PROPERTIES CXX_EXTENSIONS OFF)
 
+    if(WEBCAM_BUILD_WINDOWS_BACKEND)
+        # Finds out why a camera is slow, without this library. Not part of the SDK.
+        add_executable(camera_rate_check tools/camera_rate_check.cpp)
+        if(MINGW)
+            target_link_options(camera_rate_check PRIVATE -municode)
+        endif()
+        target_link_libraries(camera_rate_check PRIVATE Mf Mfplat Mfreadwrite Mfuuid Ole32 Strmiids)
+        target_compile_features(camera_rate_check PRIVATE cxx_std_20)
+        if(MSVC)
+            target_compile_options(camera_rate_check PRIVATE /W4 /WX /permissive- /EHsc)
+        endif()
+    endif()
+
     foreach(target IN ITEMS webcam_capture_runtime webcam_interface capture_probe)
         if(MSVC)
             target_compile_options(${target} PRIVATE /W4 /WX /permissive- /EHsc)
@@ -395,6 +408,13 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
         else()
             target_compile_options(webcam_module_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
             target_link_libraries(webcam_module_tests PRIVATE ${CMAKE_DL_LIBS})
+        endif()
+        if(WEBCAM_BUILD_WINDOWS_BACKEND)
+            # Without a camera's name it must only explain itself.
+            add_test(NAME TOOL.RateCheckNeedsName COMMAND ${CMAKE_COMMAND}
+                "-DPROBE=$<TARGET_FILE:camera_rate_check>" "-DARGUMENTS=--seconds;5"
+                -DEXPECTED_CODE=1 "-DEXPECTED_TEXT=Without a name, no camera is used"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_probe.cmake")
         endif()
         add_test(NAME DLL.LoadAndUnload COMMAND webcam_module_tests $<TARGET_FILE:webcam_interface>)
         set_tests_properties(DLL.LoadAndUnload PROPERTIES TIMEOUT 40)
