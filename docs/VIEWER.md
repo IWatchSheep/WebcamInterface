@@ -56,8 +56,19 @@ Checked on 2026-12-30 in Qt's own documents, before Qt was installed:
 |---|---|
 | Version | 6.12.1. [Supported Platforms](https://doc.qt.io/qt-6.12/supported-platforms.html) names Windows 11 with MSVC 2026 and MSVC 2022 |
 | Licence | Qt Core, Gui, Widgets and the two plugins `qwindows` and `qmodernwindowsstyle` are offered under LGPL version 3, according to the licence list (SPDX) in the Qt package |
-| Duties | [Qt's page about the LGPL](https://www.qt.io/licensing/open-source-lgpl-obligations): licence texts, a visible notice, access to the source of exactly this version, and Qt files that the user can replace |
+| Duties | [Qt's page about the LGPL](https://www.qt.io/licensing/open-source-lgpl-obligations), read again on 2026-12-30: licence texts, a notice that is easy to see, the complete source of exactly this version also when it was not changed, and Qt files that the user can replace |
 
-The viewer ZIP meets them this way: Qt stays in separate DLLs, and `NOTICE.txt` and the folder `licenses` hold the notice, the texts and the link to the source. **Before a ZIP is published,** its publisher should make sure the source stays available, for example by offering `qtbase-everywhere-src-6.12.1.tar.xz` next to it. This is a reading of the documents, not legal advice.
+How the Windows ZIP meets them:
+
+| Duty | How |
+|---|---|
+| Licence texts | Folder `licenses`, with those of the parts Qt took from other projects |
+| Notice | The **About** button and `NOTICE.txt` |
+| Source | `qtbase-everywhere-src-6.12.1.tar.xz` must be offered **beside the ZIP, in the same release**. SHA-256 `cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53`, equal to the one Qt names |
+| Replaceable | Separate DLLs. The viewer's own source is public |
+
+This is a reading of the documents, not legal advice.
+
+**Tried without a developer's setup:** on 2026-12-30 the unpacked ZIP ran with only Windows' own folders in the search path. All Qt and Visual C++ files came from the ZIP. This was still the PC with Visual Studio, so H12 is open. The program is not signed, so Windows may warn before it starts after a download.
 
 The library itself never needs Qt.

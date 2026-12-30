@@ -26,6 +26,29 @@ struct Known {
 
 [[nodiscard]] Problem read(const wc_error& error) { return {error.code, error.native_code, error.message}; }
 
+// Closes the camera on every way out, also when an exception ends the worker.
+class CaptureHandle {
+public:
+    CaptureHandle() = default;
+    CaptureHandle(const CaptureHandle&) = delete;
+    CaptureHandle& operator=(const CaptureHandle&) = delete;
+    ~CaptureHandle() {
+        if (capture_ == nullptr) {
+            return;
+        }
+        const auto deadline = Clock::now() + kCloseLimit;
+        while (wc_try_destroy(&capture_, nullptr) == WC_ERROR_BUSY && Clock::now() < deadline) {
+            std::this_thread::sleep_for(5ms);
+        }
+        wc_retire(&capture_); // Does nothing if it was destroyed
+    }
+    [[nodiscard]] wc_capture** out() noexcept { return &capture_; }
+    [[nodiscard]] wc_capture* get() const noexcept { return capture_; }
+
+private:
+    wc_capture* capture_{};
+};
+
 // Measures the rate at which frames reach the library, including those the viewer skipped.
 class RateMeter {
 public:
@@ -78,17 +101,44 @@ struct CaptureSession::Shared {
     Update newest;
 };
 
+void CaptureSession::report(Shared& shared, const char* reason) noexcept {
+    std::lock_guard lock(shared.gate);
+    auto& newest = shared.newest;
+    newest.picture.reset();
+    newest.stale = false;
+    if (!shared.start_requested) {
+        newest.phase = Phase::failed;
+    }
+    if (!shared.refresh_requested) {
+        newest.list_state = ListState::failed; // The new worker has no list yet
+        ++newest.list_number;
+        newest.devices.clear();
+    }
+    newest.problem.code = WC_ERROR_INTERNAL;
+    newest.problem.native_code = 0;
+    newest.list_problem = {};
+    try {
+        newest.problem.message = reason;
+        newest.list_problem.code = WC_ERROR_INTERNAL;
+        shared.wake_window_locked();
+    } catch (...) {
+        // Out of memory. The state above is right, and the window sees it with the next change.
+    }
+}
+
 CaptureSession::CaptureSession(std::function<void()> changed) : shared_(std::make_shared<Shared>()) {
     shared_->changed = std::move(changed);
     worker_ = std::thread([shared = shared_]() {
-        try {
-            work(shared);
-        } catch (const std::exception& exception) {
-            std::lock_guard lock(shared->gate);
-            shared->newest.phase = Phase::failed;
-            shared->newest.problem = {WC_ERROR_INTERNAL, 0, exception.what()};
-            shared->newest.picture.reset();
-            shared->wake_window_locked();
+        // An unexpected exception closes the camera. Then the worker begins again, so the window can too.
+        for (bool finished = false; !finished;) {
+            try {
+                work(shared);
+                finished = true;
+            } catch (const std::exception& exception) {
+                report(*shared, exception.what());
+            } catch (...) {
+                report(*shared, "Unexpected failure.");
+            }
         }
         std::lock_guard lock(shared->gate);
         shared->done = true;
@@ -170,7 +220,7 @@ bool CaptureSession::finish_close(std::chrono::milliseconds limit) {
 void CaptureSession::work(const std::shared_ptr<Shared>& shared) {
     wc_error error;
     wc_init_error(&error);
-    wc_capture* capture{};
+    CaptureHandle handle;
     const auto version = wc_abi_version();
     if ((version >> 16U) != WC_ABI_MAJOR || (version & 0xFFFFU) < WC_ABI_MINOR) {
         error.code = WC_ERROR_UNSUPPORTED;
@@ -178,8 +228,9 @@ void CaptureSession::work(const std::shared_ptr<Shared>& shared) {
     } else {
         wc_create_info info;
         wc_init_create_info(&info);
-        wc_create(&info, &capture, &error);
+        wc_create(&info, handle.out(), &error);
     }
+    wc_capture* const capture = handle.get();
 
     std::vector<Known> known;
     bool listing{};
@@ -310,11 +361,12 @@ void CaptureSession::work(const std::shared_ptr<Shared>& shared) {
         }
 
         std::shared_ptr<Picture> picture;
-        wc_frame* frame{};
-        if (wc_take_latest(capture, &frame, &error) == WC_OK) {
-            picture = std::make_shared<Picture>(frame);
+        wc_frame* taken{};
+        if (wc_take_latest(capture, &taken, &error) == WC_OK) {
+            FrameHandle frame(taken); // Owned before anything can throw
+            picture = std::make_shared<Picture>(std::move(frame));
             wc_init_frame_info(&picture->info);
-            if (wc_frame_view(frame, &picture->info, &picture->pixels, &error) != WC_OK) {
+            if (wc_frame_view(taken, &picture->info, &picture->pixels, &error) != WC_OK) {
                 picture.reset();
             } else {
                 rate.add(picture->info.sequence, picture->info.receive_ns);
@@ -354,15 +406,6 @@ void CaptureSession::work(const std::shared_ptr<Shared>& shared) {
             shared->wake_window_locked();
         }
     }
-
-    if (capture == nullptr) {
-        return;
-    }
-    const auto deadline = Clock::now() + kCloseLimit;
-    while (wc_try_destroy(&capture, nullptr) == WC_ERROR_BUSY && Clock::now() < deadline) {
-        std::this_thread::sleep_for(5ms);
-    }
-    wc_retire(&capture); // Does nothing if it was destroyed
 }
 
 } // namespace viewer

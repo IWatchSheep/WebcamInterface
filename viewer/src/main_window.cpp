@@ -4,6 +4,7 @@
 
 #include <QCloseEvent>
 #include <QHBoxLayout>
+#include <QMessageBox>
 #include <QStatusBar>
 #include <QVBoxLayout>
 
@@ -57,6 +58,11 @@ MainWindow::MainWindow() {
     layout->addWidget(options_);
     setCentralWidget(content);
     statusBar()->addWidget(status_, 1);
+    auto* const about = new QPushButton(QStringLiteral("&About"), this);
+    about->setObjectName(QStringLiteral("about"));
+    about->setFlat(true);
+    statusBar()->addPermanentWidget(about);
+    connect(about, &QPushButton::clicked, this, [this]() { show_about(); });
 
     connect(refresh_, &QPushButton::clicked, this, [this]() { refresh(); });
     connect(start_, &QPushButton::clicked, this, [this]() { press_start_or_stop(); });
@@ -76,6 +82,23 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     video_->show_text({});
     session_->begin_close(); // From here on the worker does not call the window any more.
     event->accept();
+}
+
+// The licence of Qt asks for a notice that is easy to find.
+void MainWindow::show_about() {
+    auto* const box = new QMessageBox(QMessageBox::NoIcon, QStringLiteral("About Webcam Viewer"),
+        QStringLiteral("<p><b>Webcam Viewer</b> shows a camera or a test pattern. It never saves or sends a picture. "
+                       "It is in the public domain.</p>"
+                       "<p>It uses the libraries of <b>Qt %1</b> under the GNU Lesser General Public License, version 3 "
+                       "(LGPL). Copyright The Qt Company Ltd and other contributors. You may replace these libraries "
+                       "with your own versions.</p>"
+                       "<p>The licences and the way to Qt's source code are in NOTICE.txt and in the folder "
+                       "\"licenses\" beside this program, or come with your system's Qt package.</p>")
+            .arg(QLatin1StringView{qVersion()}),
+        QMessageBox::Ok, this);
+    box->setObjectName(QStringLiteral("notice"));
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open();
 }
 
 void MainWindow::refresh() {

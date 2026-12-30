@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QMessageBox>
 #include <QStandardItemModel>
 #include <QTimer>
 
@@ -100,6 +101,36 @@ void test_pattern_frames() {
     const int before = calls.load();
     CHECK(session.finish_close());
     CHECK_EQ(calls.load(), before);
+}
+
+// Whatever throws on the worker, the camera is closed, every frame is given back, and it can go on.
+void test_worker_exception() {
+    send_frames();
+    std::atomic<bool> armed{};
+    std::atomic<int> thrown{};
+    CaptureSession session([&]() {
+        if (armed.exchange(false)) {
+            ++thrown;
+            throw std::runtime_error("Injected exception.");
+        }
+    });
+    for (int round = 1; round <= 12; ++round) { // More rounds than frames that may be held at once
+        session.refresh();
+        Update update;
+        pump([&]() { update = session.take(); return update.list_state == ListState::ready; }, "No list.");
+        session.start(update.devices.front().identity, {});
+        pump([&]() { return session.take().picture != nullptr; }, "No picture.");
+        armed = true;
+        pump([&]() { update = session.take(); return update.phase == Phase::failed; }, "The failure was not shown.");
+        CHECK_EQ(thrown.load(), round);
+        CHECK_EQ(update.problem.message, "Injected exception.");
+        CHECK(!update.picture);
+        pump([]() { return wc_retired_count() == 0; }, "The capture was not closed.");
+        CHECK_EQ(g_script->opened.load(), round);
+        CHECK_EQ(g_script->closed.load(), round);
+    }
+    session.begin_close();
+    CHECK(session.finish_close());
 }
 
 void test_stop_clears_picture() {
@@ -396,6 +427,19 @@ void test_options() {
     CHECK_EQ(session.take().problem.code, WC_ERROR_STALE_SELECTION);
 }
 
+void test_about() {
+    Window window;
+    window.wait_for_list();
+    window.window().findChild<QPushButton*>("about")->click();
+    auto* const box = window.window().findChild<QMessageBox*>("notice");
+    CHECK(box != nullptr && box->isVisible());
+    for (const char* const part : {"Lesser General Public License", "The Qt Company", "NOTICE.txt", qVersion()}) {
+        CHECK(box->text().contains(QLatin1StringView{part}));
+    }
+    box->close();
+    pump([&]() { return window.window().findChild<QMessageBox*>("notice") == nullptr; }, "The notice stayed.");
+}
+
 void test_partial_list() {
     g_script->pattern = PatternAnswer::refuse;
     Window window;
@@ -435,6 +479,7 @@ int main(int argc, char** argv) {
     const TestCase tests[] = {
         TestCase{"VIEWER.PatternFrames", test_pattern_frames},
         TestCase{"VIEWER.StopClearsPicture", test_stop_clears_picture},
+        TestCase{"VIEWER.WorkerException", test_worker_exception},
         TestCase{"VIEWER.AspectRatio", test_aspect_ratio},
         TestCase{"VIEWER.Colours", test_colours},
         TestCase{"VIEWER.FramesAreReleased", test_frames_are_released},
@@ -447,7 +492,8 @@ int main(int argc, char** argv) {
         TestCase{"VIEWER.FrozenCamera", test_frozen_camera},
         TestCase{"VIEWER.BusyCamera", test_busy_camera},
         TestCase{"VIEWER.Options", test_options},
-        TestCase{"VIEWER.PartialList", test_partial_list}
+        TestCase{"VIEWER.PartialList", test_partial_list},
+        TestCase{"VIEWER.About", test_about}
     };
     return run_tests(tests, argc, argv);
 }

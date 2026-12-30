@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace viewer {
@@ -39,19 +40,21 @@ struct Problem {
     [[nodiscard]] bool operator==(const Problem&) const = default;
 };
 
+struct ReleaseFrame {
+    void operator()(wc_frame* frame) const noexcept { wc_frame_release(frame); }
+};
+using FrameHandle = std::unique_ptr<wc_frame, ReleaseFrame>;
+
 // Gives the frame back to the library when the last user lets go of it.
 class Picture {
 public:
-    explicit Picture(wc_frame* frame) noexcept : frame_(frame) {}
-    Picture(const Picture&) = delete;
-    Picture& operator=(const Picture&) = delete;
-    ~Picture() { wc_frame_release(frame_); }
+    explicit Picture(FrameHandle frame) noexcept : frame_(std::move(frame)) {}
 
     wc_frame_info info{};
     const std::uint8_t* pixels{};
 
 private:
-    wc_frame* frame_;
+    FrameHandle frame_;
 };
 
 enum class ListState { none, listing, ready, failed };
@@ -97,6 +100,7 @@ public:
 private:
     struct Shared;
     static void work(const std::shared_ptr<Shared>& shared);
+    static void report(Shared& shared, const char* reason) noexcept;
 
     std::shared_ptr<Shared> shared_; // Also held by the worker, which may outlive this object
     std::thread worker_;

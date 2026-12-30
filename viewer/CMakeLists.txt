@@ -66,6 +66,7 @@ if(BUILD_TESTING)
     set(cases
         VIEWER.PatternFrames
         VIEWER.StopClearsPicture
+        VIEWER.WorkerException
         VIEWER.AspectRatio
         VIEWER.Colours
         VIEWER.FramesAreReleased
@@ -79,6 +80,7 @@ if(BUILD_TESTING)
         VIEWER.BusyCamera
         VIEWER.Options
         VIEWER.PartialList
+        VIEWER.About
     )
     add_executable(webcam_viewer_tests tests/viewer_tests.cpp ${viewer_sources} ${PROJECT_SOURCE_DIR}/src/capture_api.cpp)
     viewer_settings(webcam_viewer_tests)

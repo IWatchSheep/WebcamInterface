@@ -46,7 +46,7 @@ Without CMake, add `include` to the include folders, link `lib/webcam_interface.
 - Later 1.x versions keep every function, every value and every published struct size. They may only add functions, values, and fields at the end of a struct.
 - A program made for an earlier 1.x interface works with a newer DLL without building it again.
 - Treat a value you do not know as "unknown", not as an error.
-- `wc_device.identity` recognises a camera again. It may change when the camera is plugged into another port.
+- `wc_device.identity` recognises a camera again, as far as `identity_kind` says. Most cameras are recognised by model and port only. Let the user press a button before you turn on a camera that was found this way.
 
 ## Privacy
 

@@ -9,7 +9,7 @@ The Qt Company Ltd and other contributors. It was not changed.
 - Licence texts: licenses\LGPL-3.0-only.txt and licenses\GPL-3.0-only.txt.
 - Parts of Qt come from other projects. licenses\qtbase-@Qt6_VERSION@.spdx names them with their
   copyright holders and licences. The texts of those licences are in the same folder.
-- Source code of exactly this Qt version:
+- Source code of exactly this Qt version is offered beside the download of this program, and at
   https://download.qt.io/archive/qt/@Qt6_VERSION_MAJOR@.@Qt6_VERSION_MINOR@/@Qt6_VERSION@/submodules/
   (file qtbase-everywhere-src-@Qt6_VERSION@.tar.xz)
 - You may replace the Qt files with your own build of a compatible version: Qt6Core.dll,

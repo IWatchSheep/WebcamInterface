@@ -27,6 +27,7 @@ private:
     void press_start_or_stop();
     void refresh();
     void show_state();
+    void show_about();
 
     VideoWidget* video_;
     DeviceList* devices_;
