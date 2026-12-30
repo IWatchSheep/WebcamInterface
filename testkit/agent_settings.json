@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "defaultMode": "default",
+    "ask": [
+      "PowerShell(winget *)",
+      "PowerShell(Start-Process *)",
+      "Bash(winget *)"
+    ],
+    "deny": [
+      "PowerShell(*camera_rate_check*)",
+      "PowerShell(*camera_test.ps1*)",
+      "PowerShell(*--camera *)",
+      "PowerShell(bcdedit *)",
+      "PowerShell(powercfg *)",
+      "PowerShell(dism *)",
+      "PowerShell(Enable-WindowsOptionalFeature *)",
+      "PowerShell(Set-MpPreference *)",
+      "PowerShell(git push *)",
+      "Bash(*camera_rate_check*)",
+      "Bash(*camera_test.ps1*)",
+      "Bash(*--camera *)",
+      "Bash(git push *)"
+    ]
+  }
+}
