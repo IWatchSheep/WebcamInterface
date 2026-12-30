@@ -3,7 +3,9 @@
 #include "process_runtime.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <exception>
 #include <new>
@@ -103,6 +105,14 @@ template <typename Work>
 template <typename Struct>
 [[nodiscard]] bool usable(const Struct* value) noexcept {
     return value != nullptr && value->struct_size == sizeof(Struct);
+}
+
+// The size of wc_device in version 1.0, which had no identity.
+constexpr std::uint32_t kDeviceSize10 = offsetof(wc_device, identity);
+
+[[nodiscard]] bool usable(const wc_device* value) noexcept {
+    return value != nullptr &&
+        (value->struct_size == sizeof(wc_device) || value->struct_size == kDeviceSize10);
 }
 
 [[nodiscard]] wc_device_kind convert(SourceKind kind) noexcept {
@@ -343,6 +353,10 @@ wc_result WC_CALL wc_get_device(wc_capture* capture, uint64_t catalog_id, uint32
         out_device->selection = wc_selection{catalog.catalog_id, device.device_id};
         out_device->name_truncated = copy_text(device.name, out_device->name);
         out_device->reserved = 0;
+        if (out_device->struct_size > kDeviceSize10) {
+            static_assert(std::tuple_size_v<DeviceIdentity> == WC_IDENTITY_BYTES);
+            std::memcpy(out_device->identity, device.identity.data(), WC_IDENTITY_BYTES);
+        }
         return report(error, WC_OK);
     });
 }

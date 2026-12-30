@@ -28,7 +28,7 @@
 #include <utility>
 #include <vector>
 
-namespace webcam_interface::windows {
+namespace webcam_interface::native {
 namespace {
 
 using Microsoft::WRL::ComPtr;
@@ -1234,8 +1234,8 @@ std::shared_ptr<BackendPlatform> make_media_foundation_platform(
     return std::make_shared<MediaFoundationPlatform>(std::move(api));
 }
 
-std::shared_ptr<BackendPlatform> make_media_foundation_platform() {
+std::shared_ptr<BackendPlatform> make_camera_platform() {
     return make_media_foundation_platform(std::make_shared<SystemMediaFoundationApi>());
 }
 
-} // namespace webcam_interface::windows
+} // namespace webcam_interface::native

@@ -5,6 +5,7 @@
 
 #include "webcam_interface/capture_mode.hpp"
 #include "webcam_interface/color_format.hpp"
+#include "webcam_interface/device_identity.hpp"
 #include "webcam_interface/latest_frame_mailbox.hpp"
 
 #include <chrono>
@@ -47,6 +48,7 @@ struct SourceStatus {
 struct SourceDevice {
     std::uint64_t source_device_id{}; // Valid only in this source's catalog that listed it
     std::string name;
+    DeviceIdentity identity{};
 };
 
 struct SourceCatalog {

@@ -10,7 +10,7 @@
 #include <thread>
 #include <utility>
 
-namespace webcam_interface::windows {
+namespace webcam_interface::native {
 namespace {
 
 constexpr const wchar_t* kTestPatternLink = L"webcam-interface:test-pattern";
@@ -247,4 +247,4 @@ std::unique_ptr<NativeCaptureSession> PreviewPlatform::create_session(
     return std::make_unique<TestPatternSession>(options);
 }
 
-} // namespace webcam_interface::windows
+} // namespace webcam_interface::native

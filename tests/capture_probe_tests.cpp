@@ -109,6 +109,54 @@ void test_shortened_name() {
     CHECK_EQ(g_script->last_opened.load(), 1);
 }
 
+std::size_t count(const std::string& text, const std::string& part) {
+    std::size_t result{};
+    for (auto at = text.find(part); at != std::string::npos; at = text.find(part, at + part.size())) {
+        ++result;
+    }
+    return result;
+}
+
+void test_repeat() {
+    use_two_names();
+    g_script->frames = 1'000'000;
+    g_script->frame_interval_ms = 5;
+    const auto result = probe({"--camera", "Left camera", "--seconds", "1", "--repeat", "3"});
+    CHECK_EQ(result.code, EXIT_SUCCESS);
+    CHECK_EQ(g_script->opened.load(), 3);
+    CHECK_EQ(count(result.text, "Stopped after"), 3U);
+    CHECK_EQ(count(result.text, "Process after round"), 3U);
+    CHECK_EQ(count(result.text, " 0 handles"), 0U);
+    // A failure in any round ends the run.
+    g_script->opening_error = -5;
+    CHECK(probe({"--camera", "Left camera", "--repeat", "3"}).failed_with("Injected opening failure."));
+    CHECK_EQ(g_script->opened.load(), 4);
+    CHECK(probe({"--repeat", "0"}).failed_with("capture_probe [--cameras]"));
+}
+
+void test_return() {
+    use_two_names();
+    g_script->frames = 1'000'000;
+    g_script->frame_interval_ms = 5;
+    g_script->unplug_after_frames = 20;
+    g_script->listings_until_return = 3;
+    g_script->refuse_before_return = true;
+    const auto result = probe({"--camera", "Left camera", "--seconds", "9", "--wait-for-return"});
+    CHECK_EQ(result.code, EXIT_SUCCESS);
+    CHECK(result.text.find("Reported as lost") != std::string::npos);
+    CHECK(result.text.find("Listed again after") != std::string::npos);
+    CHECK_EQ(g_script->opened.load(), 2);
+    // Nobody unplugs it.
+    CHECK(probe({"--camera", "Left camera", "--seconds", "1", "--wait-for-return"})
+        .failed_with("The camera was not unplugged."));
+    // Another failure is not mistaken for a lost camera.
+    g_script->opening_error = -5;
+    CHECK(probe({"--camera", "Left camera", "--wait-for-return"}).failed_with("Injected opening failure."));
+    CHECK(probe({"--wait-for-return"}).failed_with("capture_probe [--cameras]"));
+    CHECK(probe({"--camera", "Left camera", "--wait-for-return", "--repeat", "2"})
+        .failed_with("capture_probe [--cameras]"));
+}
+
 void test_closing() {
     wc_capture* none{};
     std::ostringstream text;
@@ -133,6 +181,8 @@ int main(int argc, char** argv) {
         TestCase{"PROBE.LostCamera", test_lost_camera},
         TestCase{"PROBE.Selection", test_selection},
         TestCase{"PROBE.ShortenedName", test_shortened_name},
+        TestCase{"PROBE.Repeat", test_repeat},
+        TestCase{"PROBE.Return", test_return},
         TestCase{"PROBE.Closing", test_closing}
     };
     return run_tests(tests, argc, argv);

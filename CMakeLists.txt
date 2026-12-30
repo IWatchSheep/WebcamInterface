@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(webcam_interface VERSION 0.3.0 LANGUAGES C CXX)
+project(webcam_interface VERSION 1.0.0 LANGUAGES C CXX)
 
 include(CTest)
 
@@ -19,6 +19,7 @@ endif()
 
 # Always static: these are internal C++ types, so BUILD_SHARED_LIBS must not export them.
 add_library(webcam_core STATIC
+    src/device_identity.cpp
     src/frame.cpp
     src/freshness.cpp
     src/latest_frame_mailbox.cpp
@@ -53,27 +54,28 @@ else()
 endif()
 
 if(WEBCAM_BUILD_WINDOWS_BACKEND)
-    add_library(webcam_windows_backend STATIC
-        src/media_foundation_format.cpp
+    # Sessions and the test pattern are the same everywhere. Only the camera calls differ.
+    add_library(webcam_camera_backend STATIC
+        src/capture_service.cpp
         src/preview_platform.cpp
-        src/windows_backend.cpp
-        src/windows_media_foundation.cpp
     )
-    target_include_directories(webcam_windows_backend
+    target_include_directories(webcam_camera_backend
         PUBLIC
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     )
-    target_link_libraries(webcam_windows_backend
-        PUBLIC webcam_core webcam_color
-        PRIVATE Mf Mfplat Mfreadwrite Mfuuid Ole32
-    )
-    target_compile_features(webcam_windows_backend PUBLIC cxx_std_20)
-    set_target_properties(webcam_windows_backend PROPERTIES CXX_EXTENSIONS OFF)
+    target_link_libraries(webcam_camera_backend PUBLIC webcam_core webcam_color)
+    if(WEBCAM_BUILD_WINDOWS_BACKEND)
+        target_sources(webcam_camera_backend PRIVATE
+            src/media_foundation_format.cpp src/windows_media_foundation.cpp)
+        target_link_libraries(webcam_camera_backend PRIVATE Mf Mfplat Mfreadwrite Mfuuid Ole32)
+    endif()
+    target_compile_features(webcam_camera_backend PUBLIC cxx_std_20)
+    set_target_properties(webcam_camera_backend PROPERTIES CXX_EXTENSIONS OFF)
 
     if(MSVC)
-        target_compile_options(webcam_windows_backend PRIVATE /W4 /WX /permissive- /EHsc)
+        target_compile_options(webcam_camera_backend PRIVATE /W4 /WX /permissive- /EHsc)
     else()
-        target_compile_options(webcam_windows_backend PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        target_compile_options(webcam_camera_backend PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
 
     # Everything behind the C interface, kept static so tests can use fake cameras.
@@ -82,7 +84,7 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
         src/webcam_capture_source.cpp
     )
     target_include_directories(webcam_capture_runtime PUBLIC src)
-    target_link_libraries(webcam_capture_runtime PUBLIC webcam_windows_backend)
+    target_link_libraries(webcam_capture_runtime PUBLIC webcam_camera_backend)
     set_target_properties(webcam_capture_runtime PROPERTIES CXX_EXTENSIONS OFF)
 
     add_library(webcam_interface SHARED
@@ -96,9 +98,8 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
     )
     target_link_libraries(webcam_interface PRIVATE webcam_capture_runtime)
     set_target_properties(webcam_interface PROPERTIES CXX_EXTENSIONS OFF)
-
     # Uses only the C interface, like any other program would.
-    add_executable(capture_probe tools/capture_probe.cpp tools/probe.cpp)
+    add_executable(capture_probe tools/capture_probe.cpp tools/probe.cpp tools/process_use.cpp)
     if(MINGW)
         target_link_options(capture_probe PRIVATE -municode)
     endif()
@@ -114,19 +115,6 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
         endif()
     endforeach()
 
-    install(TARGETS webcam_interface
-        RUNTIME DESTINATION bin
-        ARCHIVE DESTINATION lib
-        LIBRARY DESTINATION lib
-    )
-    install(TARGETS capture_probe RUNTIME DESTINATION bin)
-    install(FILES
-        include/webcam_interface/capture_api.h
-        include/webcam_interface/export.h
-        DESTINATION include/webcam_interface
-    )
-    install(FILES LICENSE DESTINATION .)
-
     if(BUILD_TESTING)
         find_package(Threads REQUIRED)
 
@@ -135,7 +123,7 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
             add_executable(${target} ${source})
             target_include_directories(${target} PRIVATE src)
             target_link_libraries(${target} PRIVATE
-                webcam_windows_backend Threads::Threads Mfplat Mfuuid Ole32)
+                webcam_camera_backend Threads::Threads $<$<BOOL:${WIN32}>:Mfplat;Mfuuid;Ole32>)
             target_compile_features(${target} PRIVATE cxx_std_20)
             set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
             if(MSVC)
@@ -192,38 +180,40 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
         # It makes 6000 stops, which takes long on a busy computer. Each stop has its own 3 s limit.
         set_tests_properties(PATTERN.StopRace PROPERTIES TIMEOUT 180)
 
-        webcam_add_backend_tests(webcam_media_foundation_adapter_tests
-            tests/media_foundation_adapter_tests.cpp
-            MF.TC64.EnumerationOwnership
-            MF.TC65.StreamSelectionAndIndex
-            MF.TC66.UnsupportedOutput
-            MF.TC69.BorrowedAndOwnedReferences
-            MF.TC71.BufferLayouts
-            MF.TC92.MultipleBuffers
-            MF.TC93.UnlockFailure
-            MF.TC74.ReaderCreationFailure
-            MF.TC74.SourceShutdownFailure
-            MF.TC74.UnpluggedCamera
-            MF.TC76.MfShutdownFailure
-            MF.TC76.OwnerThread
-            MF.TC76.WaitsForEarlierCapture
-            MF.TC109.YuvFrames
-            MF.TC100.DeclaredStride
-            MF.TC104.ModeOrder
-            MF.TC105.MjpegOutputs
-            MF.TC106.TypeChange
-            MF.TC107.InterlacePolicy
-            MF.TC103.MetadataMapping
-        )
-        # Real Media Foundation reader and MJPEG decoder on generated files. No camera calls.
-        webcam_add_backend_tests(webcam_media_file_tests
-            tests/media_file_tests.cpp
-            FILE.Yuy2
-            FILE.Nv12
-            FILE.Mjpeg
-            FILE.AmbiguousScan
-        )
-        target_link_libraries(webcam_media_file_tests PRIVATE Mf Mfreadwrite Windowscodecs)
+        if(WEBCAM_BUILD_WINDOWS_BACKEND)
+            webcam_add_backend_tests(webcam_media_foundation_adapter_tests
+                tests/media_foundation_adapter_tests.cpp
+                MF.TC64.EnumerationOwnership
+                MF.TC65.StreamSelectionAndIndex
+                MF.TC66.UnsupportedOutput
+                MF.TC69.BorrowedAndOwnedReferences
+                MF.TC71.BufferLayouts
+                MF.TC92.MultipleBuffers
+                MF.TC93.UnlockFailure
+                MF.TC74.ReaderCreationFailure
+                MF.TC74.SourceShutdownFailure
+                MF.TC74.UnpluggedCamera
+                MF.TC76.MfShutdownFailure
+                MF.TC76.OwnerThread
+                MF.TC76.WaitsForEarlierCapture
+                MF.TC109.YuvFrames
+                MF.TC100.DeclaredStride
+                MF.TC104.ModeOrder
+                MF.TC105.MjpegOutputs
+                MF.TC106.TypeChange
+                MF.TC107.InterlacePolicy
+                MF.TC103.MetadataMapping
+            )
+            # Real Media Foundation reader and MJPEG decoder on generated files. No camera calls.
+            webcam_add_backend_tests(webcam_media_file_tests
+                tests/media_file_tests.cpp
+                FILE.Yuy2
+                FILE.Nv12
+                FILE.Mjpeg
+                FILE.AmbiguousScan
+            )
+            target_link_libraries(webcam_media_file_tests PRIVATE Mf Mfreadwrite Windowscodecs)
+        endif()
 
         webcam_add_backend_tests(webcam_capture_source_tests
             tests/capture_source_tests.cpp
@@ -255,6 +245,8 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
             API.InvalidInputs
             API.Options
             API.Text
+            API.OldStructSizes
+            API.DeviceIdentity
             API.BusyAndRetire
             API.AllocationFailures
             API.CleanupQueryWithoutMemory
@@ -263,6 +255,9 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
         target_sources(webcam_capture_api_tests PRIVATE src/capture_api.cpp)
         target_compile_definitions(webcam_capture_api_tests PRIVATE WEBCAM_INTERFACE_STATIC)
         target_link_libraries(webcam_capture_api_tests PRIVATE webcam_capture_runtime)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU") # It replaces new and delete on purpose.
+            target_compile_options(webcam_capture_api_tests PRIVATE -Wno-mismatched-new-delete)
+        endif()
 
         # The real probe, linked with fake cameras.
         webcam_add_backend_tests(webcam_capture_probe_tests
@@ -272,9 +267,11 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
             PROBE.LostCamera
             PROBE.Selection
             PROBE.ShortenedName
+            PROBE.Repeat
+            PROBE.Return
             PROBE.Closing
         )
-        target_sources(webcam_capture_probe_tests PRIVATE tools/probe.cpp src/capture_api.cpp)
+        target_sources(webcam_capture_probe_tests PRIVATE tools/probe.cpp tools/process_use.cpp src/capture_api.cpp)
         target_compile_definitions(webcam_capture_probe_tests PRIVATE WEBCAM_INTERFACE_STATIC)
         target_link_libraries(webcam_capture_probe_tests PRIVATE webcam_capture_runtime)
 
@@ -287,13 +284,19 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND)
         else()
             target_compile_options(webcam_capture_dll_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
         endif()
+        # Knows only the frozen 1.0 header, never the current one.
+        add_executable(webcam_old_client tests/abi_1_0/old_client.c)
+        target_link_libraries(webcam_old_client PRIVATE $<TARGET_LINKER_FILE:webcam_interface>)
+        add_dependencies(webcam_old_client webcam_interface)
+        set_target_properties(webcam_old_client PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:webcam_interface>)
+        add_test(NAME DLL.OldClient COMMAND webcam_old_client)
         add_test(NAME DLL.CProgram COMMAND webcam_capture_dll_tests)
         add_test(NAME DLL.Probe COMMAND capture_probe --seconds 1)
         add_test(NAME DLL.ProbeUnknownOption COMMAND ${CMAKE_COMMAND}
             "-DPROBE=$<TARGET_FILE:capture_probe>" "-DARGUMENTS=--device;99"
             -DEXPECTED_CODE=1 "-DEXPECTED_TEXT=Without options it shows the test pattern"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_probe.cmake")
-        set_tests_properties(DLL.CProgram DLL.Probe DLL.ProbeUnknownOption PROPERTIES TIMEOUT 40)
+        set_tests_properties(DLL.CProgram DLL.OldClient DLL.Probe DLL.ProbeUnknownOption PROPERTIES TIMEOUT 40)
         if(MSVC)
             cmake_path(GET CMAKE_LINKER PARENT_PATH linker_folder)
             add_test(NAME DLL.ExportsAndDependencies COMMAND ${CMAKE_COMMAND}
@@ -347,6 +350,9 @@ if(BUILD_TESTING)
         target_compile_options(webcam_yuv_tests PRIVATE /W4 /WX /permissive- /EHsc)
     else()
         target_compile_options(webcam_yuv_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU") # It replaces new and delete on purpose.
+        target_compile_options(webcam_yuv_tests PRIVATE -Wno-mismatched-new-delete)
     endif()
     foreach(case IN LISTS WEBCAM_YUV_TEST_CASES)
         add_test(NAME ${case} COMMAND webcam_yuv_tests ${case})

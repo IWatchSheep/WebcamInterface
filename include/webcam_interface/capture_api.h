@@ -1,6 +1,6 @@
 #pragma once
 
-/* C interface of webcam_interface.dll, for C99 and C++.
+/* C interface of webcam_interface.dll and libwebcam_interface.so, for C99 and C++.
  *
  * Rules for every function:
  * - It never waits for a camera, a driver or a thread to end. Poll for the outcome instead. It may
@@ -40,10 +40,11 @@ extern "C" {
 
 /* The major number changes when old hosts would break. The minor number changes for additions. */
 #define WC_ABI_MAJOR 1u
-#define WC_ABI_MINOR 0u
+#define WC_ABI_MINOR 1u
 #define WC_ABI_VERSION ((WC_ABI_MAJOR << 16) | WC_ABI_MINOR)
 
 #define WC_TEXT_BYTES 256
+#define WC_IDENTITY_BYTES 32
 /* Frames the whole process may hold at once. This does not limit the library's other memory. */
 #define WC_MAX_HELD_FRAMES 8u
 /* Captures the process may have at once, counting those given up but not yet freed. */
@@ -139,7 +140,7 @@ typedef uint32_t wc_freshness;
 typedef struct wc_error {
     uint32_t struct_size;
     wc_result code;
-    int32_t native_code; /* HRESULT, or 0 */
+    int32_t native_code; /* Windows: HRESULT. Linux: -errno. 0 if there is none. */
     uint32_t message_truncated;
     char message[WC_TEXT_BYTES]; /* Never empty for an error */
 } wc_error;
@@ -172,6 +173,10 @@ typedef struct wc_device {
     uint32_t name_truncated;
     uint32_t reserved;
     char name[WC_TEXT_BYTES]; /* Two devices may have the same name */
+    /* Since 1.1. Equal bytes mean the same device, also in another list or process. All 0 means
+     * unknown. It is a hash, so it does not show the system's device path. It may change when a
+     * camera is plugged into another port. */
+    uint8_t identity[WC_IDENTITY_BYTES];
 } wc_device;
 
 typedef struct wc_options {
@@ -180,7 +185,7 @@ typedef struct wc_options {
     uint32_t range;
     uint32_t chroma;
     uint32_t assume_progressive; /* 0 or 1 */
-    /* 0 means automatic. Version 1.0 refuses anything else with WC_ERROR_UNSUPPORTED. */
+    /* 0 means automatic. This version refuses anything else with WC_ERROR_UNSUPPORTED. */
     uint32_t width;
     uint32_t height;
     uint32_t rate_numerator;

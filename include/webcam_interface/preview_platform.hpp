@@ -1,11 +1,11 @@
 #pragma once
 
-#include "webcam_interface/windows_backend.hpp"
+#include "webcam_interface/capture_service.hpp"
 
 #include <atomic>
 #include <memory>
 
-namespace webcam_interface::windows {
+namespace webcam_interface::native {
 
 inline constexpr std::int32_t kTestPatternWidth = 640;
 inline constexpr std::int32_t kTestPatternHeight = 480;
@@ -33,4 +33,4 @@ private:
     std::atomic<bool> cameras_included_{false};
 };
 
-} // namespace webcam_interface::windows
+} // namespace webcam_interface::native

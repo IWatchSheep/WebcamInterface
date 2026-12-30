@@ -4,7 +4,7 @@
 // It is not part of the public interface. Offline tests replace it with fakes so that no test
 // enumerates or activates a device.
 
-#include "webcam_interface/windows_backend.hpp"
+#include "webcam_interface/capture_service.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -22,7 +22,7 @@
 #include <memory>
 #include <mutex>
 
-namespace webcam_interface::windows {
+namespace webcam_interface::native {
 
 struct MediaFoundationProcessState {
     // Held by the one owner or catalog thread that is using Media Foundation.
@@ -59,4 +59,4 @@ public:
 [[nodiscard]] std::shared_ptr<BackendPlatform> make_media_foundation_platform(
     std::shared_ptr<MediaFoundationApi> api);
 
-} // namespace webcam_interface::windows
+} // namespace webcam_interface::native

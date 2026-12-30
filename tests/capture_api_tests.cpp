@@ -28,7 +28,16 @@ void* operator new(std::size_t size) {
     }
     throw std::bad_alloc{};
 }
+// The default version would do the same. AddressSanitizer replaces it with its own, which does not match delete below.
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
+    try {
+        return operator new(size);
+    } catch (...) {
+        return nullptr;
+    }
+}
 void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, const std::nothrow_t&) noexcept { std::free(memory); }
 void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 
 namespace {
@@ -102,6 +111,81 @@ void refused(wc_result actual, wc_result expected, const wc_error& error) {
     CHECK_EQ(actual, expected);
     CHECK_EQ(error.code, expected);
     CHECK(error.message[0] != '\0');
+}
+
+// A program made for 1.0 gives the smaller size and has no room for more.
+void test_old_struct_sizes() {
+    auto* const capture = create();
+    const auto catalog = wait_for_list(capture, WC_ENUMERATE_CAMERAS);
+    struct {
+        wc_device device;
+        unsigned char guard[64];
+    } memory;
+    std::memset(&memory, 0xA5, sizeof(memory));
+    constexpr std::uint32_t old_size = 288;
+    memory.device.struct_size = old_size;
+    CHECK_EQ(wc_get_device(capture, catalog.catalog_id, 0, &memory.device, nullptr), WC_OK);
+    CHECK(memory.device.struct_size == old_size && memory.device.kind == WC_DEVICE_CAMERA);
+    CHECK(std::strcmp(memory.device.name, "Fake camera") == 0);
+    const auto* const bytes = reinterpret_cast<const unsigned char*>(&memory);
+    for (std::size_t i = old_size; i < sizeof(memory); ++i) {
+        CHECK_EQ(bytes[i], 0xA5);
+    }
+    for (const std::uint32_t size : {0U, old_size - 1U, old_size + 1U, old_size + 8U, 319U, 321U}) {
+        memory.device.struct_size = size;
+        auto error = new_error();
+        refused(wc_get_device(capture, catalog.catalog_id, 0, &memory.device, &error),
+            WC_ERROR_INVALID_ARGUMENT, error);
+    }
+    // Both published versions may create a capture, a newer one may not.
+    for (const std::uint32_t minor : {0U, 1U, 2U}) {
+        auto info = ready(wc_init_create_info);
+        info.abi_version = (WC_ABI_MAJOR << 16U) | minor;
+        wc_capture* other{};
+        CHECK_EQ(wc_create(&info, &other, nullptr), minor <= 1U ? WC_OK : WC_ERROR_UNSUPPORTED);
+        if (other != nullptr) {
+            destroy(other);
+        }
+    }
+    destroy(capture);
+}
+
+void test_device_identity() {
+    const auto hex = [](const auto& bytes) {
+        std::string text;
+        for (const auto byte : bytes) {
+            text += "0123456789abcdef"[byte >> 4U];
+            text += "0123456789abcdef"[byte & 15U];
+        }
+        return text;
+    };
+    // Published SHA-256 examples, with one and with two blocks.
+    const auto digest = [&hex](std::string_view text) { return hex(sha256(std::as_bytes(std::span{text}))); };
+    CHECK_EQ(digest(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    CHECK_EQ(digest("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    CHECK_EQ(digest("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+
+    auto* const capture = create();
+    auto catalog = wait_for_list(capture, WC_ENUMERATE_CAMERAS);
+    const auto first = device_at(capture, catalog, 0);
+    const auto second = device_at(capture, catalog, 1);
+    const auto pattern = device_at(capture, catalog, 2);
+    const auto same = [](const wc_device& left, const wc_device& right) {
+        return std::memcmp(left.identity, right.identity, WC_IDENTITY_BYTES) == 0;
+    };
+    // Same name, different cameras.
+    CHECK(std::strcmp(first.name, second.name) == 0);
+    CHECK(!same(first, second) && !same(first, pattern) && !same(second, pattern));
+    CHECK(hex(first.identity) != std::string(64, '0'));
+    // The same in another list and in another capture.
+    catalog = wait_for_list(capture, WC_ENUMERATE_CAMERAS);
+    CHECK(same(first, device_at(capture, catalog, 0)) && same(second, device_at(capture, catalog, 1)));
+    destroy(capture);
+    auto* const other = create();
+    catalog = wait_for_list(other, WC_ENUMERATE_CAMERAS);
+    CHECK(same(first, device_at(other, catalog, 0)) && same(pattern, device_at(other, catalog, 2)));
+    destroy(other);
 }
 
 void test_session() {
@@ -482,6 +566,8 @@ int main(int argc, char** argv) {
         TestCase{"API.InvalidInputs", test_invalid_inputs},
         TestCase{"API.Options", test_options},
         TestCase{"API.Text", test_text},
+        TestCase{"API.OldStructSizes", test_old_struct_sizes},
+        TestCase{"API.DeviceIdentity", test_device_identity},
         TestCase{"API.BusyAndRetire", test_busy_and_retire},
         TestCase{"API.AllocationFailures", test_allocation_failures},
         TestCase{"API.CleanupQueryWithoutMemory", test_cleanup_query_without_memory}

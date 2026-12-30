@@ -5,7 +5,7 @@
 
 #include <cstring>
 
-namespace webcam_interface::windows {
+namespace webcam_interface::native {
 namespace {
 
 [[nodiscard]] std::optional<UINT32> read_uint32(IMFMediaType* type, const GUID& key) noexcept {
@@ -207,4 +207,4 @@ FrameFormatResult describe_output(
     return {result, {}};
 }
 
-} // namespace webcam_interface::windows
+} // namespace webcam_interface::native

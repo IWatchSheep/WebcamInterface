@@ -2,7 +2,7 @@
 
 // Internal: turns Media Foundation media types into portable, fully checked descriptions.
 
-#include "webcam_interface/windows_backend.hpp"
+#include "webcam_interface/capture_service.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -19,7 +19,7 @@
 #include <optional>
 #include <string>
 
-namespace webcam_interface::windows {
+namespace webcam_interface::native {
 
 // Everything needed to interpret one frame. It is built completely and replaced as one unit.
 struct FrameFormat {
@@ -52,4 +52,4 @@ struct FrameFormatResult {
 [[nodiscard]] FrameFormatResult describe_output(
     IMFMediaType* type, CameraFormat source_format, const CaptureOptions& options);
 
-} // namespace webcam_interface::windows
+} // namespace webcam_interface::native

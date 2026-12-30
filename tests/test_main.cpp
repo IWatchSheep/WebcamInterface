@@ -429,7 +429,7 @@ void test_mailbox_concurrent_producer_consumer() {
 
     std::atomic<bool> producer_done{false};
     std::vector<std::int64_t> consumed_sequences;
-    std::thread producer([&mailbox, &producer_done, session_id, frame_count]() {
+    std::thread producer([&]() {
         for (std::int64_t sequence = 1; sequence <= frame_count; ++sequence) {
             const auto result =
                 mailbox.publish(make_packet(

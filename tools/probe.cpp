@@ -18,11 +18,16 @@ constexpr auto kFirstFrameLimit = 15s;
 // After the chosen time one more frame must arrive, to prove that the source still delivers.
 constexpr auto kLastFrameLimit = 2s;
 constexpr auto kStopLimit = 10s;
+// Time for the person at the computer to plug the camera in again.
+constexpr auto kReturnLimit = 60s;
+constexpr auto kUseInterval = 60s;
 
 struct Arguments {
     bool cameras{};
     bool list_only{};
     bool assume_progressive{};
+    bool wait_for_return{};
+    int repeat{1};
     std::optional<std::string> camera;
     int seconds{3};
 };
@@ -30,9 +35,12 @@ struct Arguments {
 int usage() {
     std::cout <<
         "capture_probe [--cameras] [--list] [--camera \"NAME\"] [--seconds NUMBER] [--assume-progressive]\n"
+        "              [--repeat NUMBER | --wait-for-return]\n"
         "Without options it shows the test pattern for 3 seconds. No camera is used.\n"
         "--cameras also lists cameras, but leaves them off.\n"
-        "--camera turns on the camera with exactly this name from the list.\n";
+        "--camera turns on the camera with exactly this name from the list.\n"
+        "--repeat starts and stops that many times in this one process.\n"
+        "--wait-for-return expects you to unplug the camera while it runs and to plug it in again.\n";
     return EXIT_FAILURE;
 }
 
@@ -55,6 +63,11 @@ std::optional<Arguments> read_arguments(const std::vector<std::string>& argument
             result.list_only = true;
         } else if (name == "--assume-progressive") {
             result.assume_progressive = true;
+        } else if (name == "--wait-for-return") {
+            result.wait_for_return = true;
+        } else if (name == "--repeat" && number(value).value_or(0) > 0) {
+            result.repeat = *number(value);
+            ++i;
         } else if (name == "--camera" && !value.empty()) {
             result.cameras = true;
             result.camera = value;
@@ -66,7 +79,19 @@ std::optional<Arguments> read_arguments(const std::vector<std::string>& argument
             return std::nullopt;
         }
     }
+    // The test pattern cannot be unplugged, and one run either repeats or waits.
+    if (result.wait_for_return && (!result.camera || result.repeat != 1)) {
+        return std::nullopt;
+    }
     return result;
+}
+
+double megabytes(std::uint64_t bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0); }
+
+void print_use(const char* when) {
+    const auto use = process_use();
+    std::cout << "Process " << when << ": " << use.handles << " handles, " << megabytes(use.private_bytes)
+              << " MB private memory\n";
 }
 
 const char* name_of_format(std::uint32_t format) {
@@ -82,7 +107,11 @@ const char* name_of_format(std::uint32_t format) {
 bool fail(const char* step, const wc_error& error) {
     std::cout << step << " failed: " << error.message << " (result " << error.code;
     if (error.native_code != 0) {
+#ifdef _WIN32
         std::cout << ", Windows code 0x" << std::hex << static_cast<std::uint32_t>(error.native_code) << std::dec;
+#else
+        std::cout << ", Linux error " << -error.native_code;
+#endif
     }
     std::cout << ")\n";
     return false;
@@ -93,7 +122,9 @@ bool fail(const char* message) {
     return false;
 }
 
-bool list_devices(wc_capture* capture, bool cameras, std::vector<wc_device>& devices) {
+// With `problem`, nothing is printed and an incomplete list is not a failure: the caller asks again later.
+bool list_devices(
+    wc_capture* capture, bool cameras, std::vector<wc_device>& devices, wc_error* problem = nullptr) {
     wc_error error;
     wc_init_error(&error);
     if (wc_enumerate(capture, cameras ? WC_ENUMERATE_CAMERAS : WC_ENUMERATE_PATTERN_ONLY, nullptr, &error) != WC_OK) {
@@ -117,8 +148,14 @@ bool list_devices(wc_capture* capture, bool cameras, std::vector<wc_device>& dev
         if (wc_get_device(capture, catalog.catalog_id, i, &device, &error) != WC_OK) {
             return fail("Reading a device", error);
         }
-        std::cout << "  " << (device.kind == WC_DEVICE_CAMERA ? "Camera: " : "") << device.name << '\n';
+        if (problem == nullptr) {
+            std::cout << "  " << (device.kind == WC_DEVICE_CAMERA ? "Camera: " : "") << device.name << '\n';
+        }
         devices.push_back(device);
+    }
+    if (problem != nullptr) {
+        *problem = catalog.status;
+        return true;
     }
     if (catalog.status.code != WC_OK) {
         return fail("Listing some of the devices", catalog.status);
@@ -150,6 +187,12 @@ const wc_device* choose(const std::vector<wc_device>& devices, const std::option
     return found;
 }
 
+struct Watched {
+    bool good{};
+    bool lost{}; // The camera was reported as lost after it had sent frames
+    std::int64_t last_ns{};
+};
+
 // Whether the session still works. Before the first frame, having none yet is fine.
 bool healthy(const wc_status& status) {
     if (status.error.code != WC_OK) {
@@ -164,7 +207,8 @@ bool healthy(const wc_status& status) {
     return true;
 }
 
-bool watch(wc_capture* capture, int seconds) {
+// Runs until the time is over or something fails. The time starts with the first frame.
+Watched watch(wc_capture* capture, int seconds) {
     wc_error error;
     wc_init_error(&error);
     wc_status status;
@@ -176,12 +220,18 @@ bool watch(wc_capture* capture, int seconds) {
     std::int64_t oldest_age_ns{};
     std::int64_t last_sequence{};
     std::int64_t end_ns{}; // Known once the first frame is here
-    const auto first_deadline = Clock::now() + kFirstFrameLimit;
+    const auto failed = [&last_ns](const auto&... reason) {
+        fail(reason...);
+        return Watched{false, false, last_ns};
+    };
+    const auto begin = Clock::now();
+    auto next_use = begin + kUseInterval;
+    const auto first_deadline = begin + kFirstFrameLimit;
     while (frames == 0 || last_ns < end_ns) {
         wc_frame* frame{};
         const auto taken = wc_take_latest(capture, &frame, &error);
         if (taken < 0) {
-            return fail("Taking a frame", error);
+            return failed("Taking a frame", error);
         }
         if (taken == WC_OK) {
             wc_frame_info info;
@@ -195,57 +245,170 @@ bool watch(wc_capture* capture, int seconds) {
                 pixels[3] == 255 && pixels[info.data_bytes - 1] == 255 && info.sequence > last_sequence;
             wc_frame_release(frame);
             if (!valid) {
-                return fail("A frame was not valid.");
+                return failed("A frame was not valid.");
             }
             if (frames++ == 0) {
                 first_ns = info.receive_ns;
                 end_ns = wc_clock_now_ns() + std::chrono::nanoseconds(std::chrono::seconds(seconds)).count();
-                std::cout << "First frame: " << info.width << 'x' << info.height << '\n';
+                std::cout << "First frame: " << info.width << 'x' << info.height << ", "
+                          << std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begin).count()
+                          << " ms after the start\n";
             } else {
                 longest_gap_ns = std::max(longest_gap_ns, info.receive_ns - last_ns);
             }
             last_ns = info.receive_ns;
             last_sequence = info.sequence;
             oldest_age_ns = std::max(oldest_age_ns, age);
+            if (Clock::now() >= next_use) {
+                next_use += kUseInterval;
+                const auto minutes = std::chrono::duration_cast<std::chrono::minutes>(Clock::now() - begin).count();
+                print_use(("after minute " + std::to_string(minutes)).c_str());
+            }
             continue;
         }
         if (wc_get_status(capture, &status, &error) != WC_OK) {
-            return fail("Reading the status", error);
+            return failed("Reading the status", error);
         }
         if (!healthy(status)) {
-            return false;
+            const bool lost = frames != 0 && status.error.code == WC_ERROR_SOURCE_LOST;
+            if (lost) {
+                std::cout << "Reported as lost " << static_cast<double>(wc_clock_now_ns() - last_ns) / 1e6
+                          << " ms after the last frame\n";
+            }
+            return {false, lost, last_ns};
         }
         if (frames == 0 && Clock::now() > first_deadline) {
-            return fail("No frame arrived.");
+            return failed("No frame arrived.");
         }
         if (frames != 0 && wc_clock_now_ns() > end_ns + std::chrono::nanoseconds(kLastFrameLimit).count()) {
-            return fail("The frames stopped arriving.");
+            return failed("The frames stopped arriving.");
         }
         std::this_thread::sleep_for(1ms);
     }
     if (wc_get_status(capture, &status, &error) != WC_OK) {
-        return fail("Reading the status", error);
+        return failed("Reading the status", error);
     }
     if (!healthy(status)) {
-        return false;
+        return {false, frames != 0 && status.error.code == WC_ERROR_SOURCE_LOST, last_ns};
     }
     if (status.state != WC_STATE_RUNNING || status.freshness != WC_FRESHNESS_FRESH) {
-        return fail("The capture was not running with fresh frames at the end.");
+        return failed("The capture was not running with fresh frames at the end.");
     }
+    const double rate = static_cast<double>(frames - 1) * 1e9 / static_cast<double>(last_ns - first_ns);
+    double offered{};
     if (status.has_format != 0) {
         const auto& format = status.format;
         std::cout << "Source: " << format.width << 'x' << format.height << ", " << name_of_format(format.camera_format);
         if (format.rate_denominator != 0) {
-            std::cout << ", " << static_cast<double>(format.rate_numerator) / format.rate_denominator << " fps offered";
+            offered = static_cast<double>(format.rate_numerator) / format.rate_denominator;
+            std::cout << ", " << offered << " fps offered";
         }
         std::cout << '\n';
     }
     // The last frame arrived at least a second after the first, so this never divides by 0.
     std::cout << "Frames: " << frames << " taken, " << status.frames_skipped << " skipped\n"
-              << "Measured rate: " << static_cast<double>(frames - 1) * 1e9 / static_cast<double>(last_ns - first_ns) << " fps\n"
+              << "Measured rate: " << rate << " fps";
+    if (offered > 0) {
+        std::cout << ", " << 100 * rate / offered << " % of the offered rate";
+    }
+    std::cout << '\n'
               << "Longest gap between frames: " << static_cast<double>(longest_gap_ns) / 1e6 << " ms\n"
               << "Oldest frame when taken: " << static_cast<double>(oldest_age_ns) / 1e6 << " ms\n";
+    return {true, false, last_ns};
+}
+
+// Waits until the library confirms that the session is over, so that a new one may start.
+bool wait_until_stopped(wc_capture* capture) {
+    wc_error error;
+    wc_init_error(&error);
+    wc_status status;
+    wc_init_status(&status);
+    const auto begin = Clock::now();
+    for (;;) {
+        if (wc_get_status(capture, &status, &error) != WC_OK) {
+            return fail("Reading the status", error);
+        }
+        if (status.cleanup_confirmed != 0 && (status.state == WC_STATE_IDLE || status.state == WC_STATE_ERROR)) {
+            std::cout << "Stopped after "
+                      << std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begin).count() << " ms\n";
+            return true;
+        }
+        if (Clock::now() - begin > kStopLimit) {
+            return fail("Stopping took too long.");
+        }
+        std::this_thread::sleep_for(1ms);
+    }
+}
+
+Watched run_once(wc_capture* capture, const wc_device& device, const Arguments& arguments, int seconds) {
+    wc_error error;
+    wc_init_error(&error);
+    wc_options options;
+    wc_init_options(&options);
+    options.assume_progressive = arguments.assume_progressive ? 1U : 0U;
+    // The selection belongs to the newest list, so it cannot mean another camera.
+    if (wc_start(capture, &device.selection, &options, nullptr, &error) != WC_OK) {
+        fail("Starting", error);
+        return {};
+    }
+    return watch(capture, seconds);
+}
+
+bool stop(wc_capture* capture) {
+    wc_error error;
+    wc_init_error(&error);
+    return wc_stop(capture, &error) == WC_OK ? wait_until_stopped(capture) : fail("Stopping", error);
+}
+
+bool run_repeatedly(wc_capture* capture, const wc_device& device, const Arguments& arguments) {
+    for (int round = 1; round <= arguments.repeat; ++round) {
+        std::cout << "Round " << round << " of " << arguments.repeat << '\n';
+        if (!run_once(capture, device, arguments, arguments.seconds).good || !stop(capture)) {
+            return false;
+        }
+        print_use(("after round " + std::to_string(round)).c_str());
+    }
     return true;
+}
+
+// The camera is unplugged and plugged in again by hand, without a restart of this process.
+bool run_until_return(wc_capture* capture, const wc_device& device, const Arguments& arguments) {
+    std::cout << "Unplug the camera within " << arguments.seconds << " seconds.\n" << std::flush;
+    const auto first = run_once(capture, device, arguments, arguments.seconds);
+    if (!first.lost) {
+        return first.good ? fail("The camera was not unplugged.") : false;
+    }
+    if (!wait_until_stopped(capture)) {
+        return false;
+    }
+    std::cout << "Now plug the camera in again.\n" << std::flush;
+    const auto begin = Clock::now();
+    bool gone{};
+    wc_error problem;
+    wc_init_error(&problem);
+    while (Clock::now() - begin < kReturnLimit) {
+        std::vector<wc_device> devices;
+        if (!list_devices(capture, true, devices, &problem)) {
+            return false;
+        }
+        const bool present = std::any_of(devices.begin(), devices.end(), [&](const wc_device& found) {
+            return found.kind == WC_DEVICE_CAMERA && *arguments.camera == found.name;
+        });
+        // The system may list the camera a moment longer than it exists.
+        // A new camera may refuse access until the system has set its permissions.
+        gone = gone || (!present && problem.code == WC_OK);
+        if (present && gone) {
+            std::cout << "Listed again after "
+                      << std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begin).count() << " ms\n";
+            const auto* const returned = choose(devices, arguments.camera);
+            return returned != nullptr && run_once(capture, *returned, arguments, 3).good;
+        }
+        std::this_thread::sleep_for(100ms);
+    }
+    if (problem.code != WC_OK) {
+        return fail("Listing some of the devices", problem);
+    }
+    return fail(gone ? "The camera did not come back." : "The camera never left the list.");
 }
 
 } // namespace
@@ -302,13 +465,15 @@ int run_probe(const std::vector<std::string>& given) {
         good = device != nullptr;
         if (good) {
             std::cout << "Using: " << device->name << '\n';
-            wc_options options;
-            wc_init_options(&options);
-            options.assume_progressive = arguments->assume_progressive ? 1U : 0U;
-            // The selection belongs to the list above, so it cannot mean another camera.
-            good = wc_start(capture, &device->selection, &options, nullptr, &error) == WC_OK
-                ? watch(capture, arguments->seconds)
-                : fail("Starting", error);
+            if (arguments->wait_for_return) {
+                good = run_until_return(capture, *device, *arguments);
+            } else if (arguments->repeat > 1) {
+                good = run_repeatedly(capture, *device, *arguments);
+            } else {
+                print_use("before the start");
+                good = run_once(capture, *device, *arguments, arguments->seconds).good;
+                print_use("at the end");
+            }
         }
     }
     good = close_capture(capture) && good;

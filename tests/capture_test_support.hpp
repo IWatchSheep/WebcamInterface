@@ -59,6 +59,11 @@ struct CameraScript {
     std::atomic<std::int32_t> reading_error{};
     std::atomic<int> frames{3};
     std::atomic<int> frame_interval_ms{};
+    // An unplugged camera fails its reads and leaves the list. It returns after some listings.
+    std::atomic<int> unplug_after_frames{}; // 0 means never
+    std::atomic<int> listings_until_return{};
+    std::atomic<bool> refuse_before_return{}; // The last listing before the return fails
+    std::atomic<bool> unplugged{};
     std::atomic<int> opened{};
     std::atomic<int> last_opened{}; // 1 or 2
     std::atomic<PatternAnswer> pattern{PatternAnswer::accept};
@@ -93,6 +98,11 @@ public:
     std::int32_t read_sample() noexcept override {
         script_->reach(Stage::reading);
         const auto now = MonotonicClock::now();
+        if (const auto limit = script_->unplug_after_frames.load(); limit != 0 && sent_ >= limit) {
+            script_->unplug_after_frames = 0;
+            script_->unplugged = true;
+            script_->reading_error = static_cast<std::int32_t>(0xC00D3EA2U);
+        }
         if (const auto code = script_->reading_error.load(); code != 0) {
             callbacks_->begin_read(code, 0, 0, false, now).complete_read({code, 0, 0, now, {}, {}});
         } else if (sent_ < script_->frames.load()) {
@@ -147,6 +157,16 @@ public:
         }
         if (const auto code = script_->listing_error.load(); code != 0) {
             return {std::nullopt, NativeStatus::failure(code, "Injected listing failure.")};
+        }
+        if (script_->unplugged.load()) {
+            if (script_->listings_until_return.load() != 0) {
+                if (--script_->listings_until_return == 0 && script_->refuse_before_return.load()) {
+                    return {std::nullopt, NativeStatus::failure(-13, "Injected refusal.")};
+                }
+                return {std::vector<NativeDevice>{}, NativeStatus::success()};
+            }
+            script_->unplugged = false;
+            script_->reading_error = 0;
         }
         return {std::vector{NativeDevice{script_->name, L"one"},
                     NativeDevice{script_->second_name.empty() ? script_->name : script_->second_name, L"two"}},

@@ -38,6 +38,7 @@ struct RuntimeDevice {
     SourceKind kind{SourceKind::test_pattern};
     std::uint64_t device_id{};
     std::string name;
+    DeviceIdentity identity{};
 };
 
 struct RuntimeCatalog {

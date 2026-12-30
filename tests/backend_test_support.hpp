@@ -2,7 +2,7 @@
 
 // Shared helpers for the offline Windows-backend tests. Nothing here touches a device.
 
-#include "webcam_interface/windows_backend.hpp"
+#include "webcam_interface/capture_service.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -21,7 +21,7 @@
 namespace backend_test {
 
 using namespace webcam_interface;
-using namespace webcam_interface::windows;
+using namespace webcam_interface::native;
 using namespace std::chrono_literals;
 
 class TestFailure final : public std::runtime_error {

@@ -1,4 +1,4 @@
-#include "webcam_interface/windows_backend.hpp"
+#include "webcam_interface/capture_service.hpp"
 
 #include <condition_variable>
 #include <deque>
@@ -11,7 +11,7 @@
 #include <thread>
 #include <utility>
 
-namespace webcam_interface::windows {
+namespace webcam_interface::native {
 namespace {
 
 constexpr std::int32_t kBackendFailure = static_cast<std::int32_t>(0x80004005U);
@@ -19,6 +19,16 @@ constexpr std::int32_t kInvalidArgument = static_cast<std::int32_t>(0x80070057U)
 constexpr std::int32_t kProtocolFailure = static_cast<std::int32_t>(0x8004A001U);
 // A stop that takes longer than this names the step it is waiting for.
 constexpr auto kSlowStop = std::chrono::seconds{1};
+
+// Windows does not promise the same upper and lower case each time, so ASCII letters are made equal.
+[[nodiscard]] DeviceIdentity identify(std::wstring link) noexcept {
+    for (auto& letter : link) {
+        if (letter >= L'A' && letter <= L'Z') {
+            letter = static_cast<wchar_t>(letter - L'A' + L'a');
+        }
+    }
+    return make_device_identity(std::as_bytes(std::span{link}));
+}
 
 } // namespace
 
@@ -670,7 +680,7 @@ struct CaptureService::Impl {
     static void mark_failure(SessionControl& control, const NativeStatus& status) noexcept {
         std::lock_guard lock(control.gate);
         control.set_failure_locked(status.native_code, status.message.empty()
-            ? std::string_view{"Windows capture backend failed."}
+            ? std::string_view{"The camera backend failed."}
             : std::string_view{status.message});
     }
 
@@ -836,7 +846,7 @@ struct CaptureService::Impl {
 
         set_cleanup_step(control, "releasing the reader");
         native.release_reader_and_callback_references();
-        set_cleanup_step(control, "waiting for Windows to release the callback");
+        set_cleanup_step(control, "waiting for the system to release the callback");
         {
             std::unique_lock lock(control.gate);
             control.changed.wait(lock, [&control]() {
@@ -947,7 +957,8 @@ struct CaptureService::Impl {
                     for (std::size_t index = 0; index < native_result.value->size(); ++index) {
                         visible.push_back(DeviceDescriptor{
                             (*native_result.value)[index].display_name,
-                            DeviceToken{generation, static_cast<std::uint64_t>(index)}});
+                            DeviceToken{generation, static_cast<std::uint64_t>(index)},
+                            identify((*native_result.value)[index].symbolic_link)});
                     }
                     outcome = CatalogState::ready;
                 }
@@ -1162,4 +1173,4 @@ std::optional<FramePacket> CaptureService::take_latest() {
     return active->mailbox.take_latest();
 }
 
-} // namespace webcam_interface::windows
+} // namespace webcam_interface::native

@@ -6,6 +6,8 @@
 #  else
 #    define WC_API __declspec(dllimport)
 #  endif
+#elif defined(__GNUC__) && defined(WEBCAM_INTERFACE_EXPORTS)
+#  define WC_API __attribute__((visibility("default")))
 #else
 #  define WC_API
 #endif

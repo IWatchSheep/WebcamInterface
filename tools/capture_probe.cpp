@@ -3,13 +3,27 @@
 
 #include "probe.hpp"
 
+#include <cstdlib>
+#include <iostream>
+
+#ifndef _WIN32
+
+int main(int argc, char** argv) {
+    int result = EXIT_FAILURE;
+    try {
+        result = run_probe({argv + 1, argv + argc});
+    } catch (const std::exception& exception) {
+        std::cout << "Unexpected failure: " << exception.what() << "\nFAILED\n";
+    }
+    return result;
+}
+
+#else
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-
-#include <cstdlib>
-#include <iostream>
 
 namespace {
 
@@ -46,3 +60,5 @@ int wmain(int argc, wchar_t** argv) {
     }
     return result;
 }
+
+#endif

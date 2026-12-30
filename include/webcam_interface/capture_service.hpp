@@ -2,6 +2,7 @@
 
 #include "webcam_interface/capture_mode.hpp"
 #include "webcam_interface/color_format.hpp"
+#include "webcam_interface/device_identity.hpp"
 #include "webcam_interface/freshness.hpp"
 #include "webcam_interface/identity.hpp"
 
@@ -14,7 +15,7 @@
 #include <string>
 #include <vector>
 
-namespace webcam_interface::windows {
+namespace webcam_interface::native {
 
 namespace detail {
 struct SessionControl;
@@ -87,6 +88,7 @@ struct DeviceToken {
 struct DeviceDescriptor {
     std::string display_name;
     DeviceToken token;
+    DeviceIdentity identity{};
 };
 
 struct NativeDevice {
@@ -287,6 +289,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-[[nodiscard]] std::shared_ptr<BackendPlatform> make_media_foundation_platform();
+[[nodiscard]] std::shared_ptr<BackendPlatform> make_camera_platform();
 
-} // namespace webcam_interface::windows
+} // namespace webcam_interface::native

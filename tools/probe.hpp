@@ -4,6 +4,7 @@
 
 #include "webcam_interface/capture_api.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -12,3 +13,11 @@
 
 // Returns true only when the library confirmed that the capture is closed.
 [[nodiscard]] bool close_capture(wc_capture*& capture);
+
+struct ProcessUse {
+    std::uint32_t handles{};
+    std::uint64_t private_bytes{};
+};
+
+// What this process uses now. Zeros if the system does not say.
+[[nodiscard]] ProcessUse process_use();

@@ -1472,7 +1472,7 @@ void test_snapshot_clock() {
     wait_for_state(service, CaptureState::idle, "Session did not stop.");
 }
 
-static_assert(noexcept(std::declval<CaptureCallbacks&>().begin_read(0, 0, 0, false, {})));
+static_assert(noexcept(std::declval<CaptureCallbacks&>().begin_read(0, 0, 0, false, MonotonicClock::time_point::min())));
 static_assert(noexcept(std::declval<CaptureCallbacks&>().begin_flush()));
 static_assert(noexcept(std::declval<CaptureCallbacks&>().begin_event()));
 

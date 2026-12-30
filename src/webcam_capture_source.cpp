@@ -9,7 +9,7 @@
 namespace webcam_interface {
 namespace {
 
-using namespace webcam_interface::windows;
+using namespace webcam_interface::native;
 
 constexpr auto kOutOfMemory = static_cast<std::int32_t>(0x8007000EU);          // E_OUTOFMEMORY
 constexpr auto kDeviceNotConnected = static_cast<std::int32_t>(0x8007048FU);   // Win32 1167
@@ -18,8 +18,11 @@ constexpr auto kDeviceInvalidated = static_cast<std::int32_t>(0xC00D3EA2U);    /
 
 [[nodiscard]] SourceError classify(std::int32_t native_code) noexcept {
     switch (native_code) {
-    case kOutOfMemory: return SourceError::out_of_memory;
+    case kOutOfMemory:
+    case -12: // Linux: -ENOMEM
+        return SourceError::out_of_memory;
     case kDeviceNotConnected:
+    case -19: // Linux: -ENODEV
     case kDeviceInvalidated: return SourceError::source_lost;
     case kPlatformUnavailable: return SourceError::restart_required;
     default: return SourceError::capture_failed;
@@ -110,7 +113,7 @@ public:
         case CatalogState::failed: result.state = SourceCatalogState::failed; break;
         }
         for (const auto& device : native.devices) {
-            result.devices.push_back(SourceDevice{device.token.ordinal, device.display_name});
+            result.devices.push_back(SourceDevice{device.token.ordinal, device.display_name, device.identity});
         }
         if (native.state == CatalogState::failed) {
             result.status = failure(native.status, "Device listing failed.");
@@ -229,13 +232,13 @@ std::unique_ptr<ICaptureSource> make_service_source(
 }
 
 std::unique_ptr<ICaptureSource> make_camera_source() {
-    return make_service_source(SourceKind::camera, make_media_foundation_platform());
+    return make_service_source(SourceKind::camera, make_camera_platform());
 }
 
 std::unique_ptr<ICaptureSource> make_test_pattern_source() {
     // PreviewPlatform lists only the pattern unless cameras are switched on, which never happens here.
     return make_service_source(SourceKind::test_pattern,
-        std::make_shared<PreviewPlatform>(make_media_foundation_platform()));
+        std::make_shared<PreviewPlatform>(make_camera_platform()));
 }
 
 } // namespace webcam_interface
