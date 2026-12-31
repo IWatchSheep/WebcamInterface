@@ -148,7 +148,7 @@ Test H5 allows 15 seconds from plugging a camera in until the library lists it. 
 
 The time since the probe's request is printed as well. It includes the person, so if it is under 15 seconds, the limit is met whatever the uncertainty is, unless the camera was plugged in before the request.
 
-Checked so far: the evaluation with made-up notices, also in the middle of notices about other devices (`PROBE.LateReturn`, `UnnoticedReturn`, `ReturnWithoutWatch`, `FindReturn`, `UnrelatedDevices`, `UnrelatedDevicesLate`, `OnlyUnrelatedDevices`, `UnclearCamera`), and that watching begins and ends without losing handles (`TOOL.DeviceWatch`). On the Windows 11 PC, the connected camera was found by its identity, with two camera names and its USB device, while it stayed off. **A real notice needs a camera that is really unplugged and has not been seen yet.** On Linux the time is not measured.
+Checked so far: the evaluation with made-up notices, also in the middle of notices about other devices (`PROBE.LateReturn`, `UnnoticedReturn`, `ReturnWithoutWatch`, `FindReturn`, `UnrelatedDevices`, `UnrelatedDevicesLate`, `OnlyUnrelatedDevices`, `UnclearCamera`), and that watching begins and ends without losing handles (`TOOL.DeviceWatch`). On the Windows 11 PC, the connected camera was found by its identity, with two camera names and its USB device, while it stayed off. In the final tests on 2026-12-31 it was unplugged three times: all notices were matched, and the camera was listed 1120 to 1147 ms after the first one. **A real notice needs a camera that is really unplugged and has not been seen yet.** On Linux the time is not measured.
 
 ## Keeping COM started
 

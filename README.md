@@ -148,13 +148,15 @@ If your program must not wait for the camera to close, call `wc_retire` instead 
 
 **Checked with a real camera, but only in the older Godot version:** one USB webcam on one PC (640x480, YUY2, 30 fps).
 
-**First test with a real camera in this version:** one USB webcam delivered frames for 3 seconds (640x480, YUY2) and closed properly. The packaged viewer then showed its live picture, tried by hand. The camera needs `assume_progressive`, and sends 15 instead of the offered 30 frames per second. A tool that does not use this library measured the same rate, so the library is not the cause. The camera, its driver and the PC are still open. See [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md).
+**First test with a real camera in this version:** one USB webcam delivered frames for 3 seconds (640x480, YUY2) and closed properly. The packaged viewer then showed its live picture, tried by hand. The camera needs `assume_progressive`, and sends 15 instead of the offered 30 frames per second. A tool that does not use this library measured the same rate, so the library was not the cause. See [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md).
 
 **Checked on a second PC with Windows 10 and a Blackweb webcam (2026-12-30):** stopping and starting again in the same program, 30 minutes without a break, unplugging the camera while it runs and plugging it back in, a camera that another program is using, and one that Windows privacy settings block. The viewer was started and stopped ten times, unplugged and closed while running, by hand. In bright light this camera sends about 24 instead of the offered 30 frames per second, also without this library. That is just under the limit of 80 %. On Windows 10, each new start of the camera used to keep 17 more Windows handles, also without this library. **This is solved** for programs that start one capture again and again: on 2026-12-31 the library lost no handles there in 20 starts in a row. The formal test is still not passed, because the camera sent only 15 frames per second. On the Windows 11 PC no handles were ever lost.
 
+**Final tests on the Windows 11 PC (2026-12-31):** 20 starts in a row and 30 minutes without a break at 29.9 of 30 frames per second, without losing handles or memory. Three times unplugged and plugged in again, the camera was listed about 1.1 seconds after Windows reported it and gave its first picture 4.4 seconds after the start. The viewer and its colours were judged by hand. What made this camera slower in the earlier tests is not known.
+
 **Not checked yet with a real camera in this version:**
 
-- Colours and movement, judged by eye (only a first impression)
+- On Windows 11: a camera that is blocked in the privacy settings or used by another program. Both must be repeated, because the first try did not show it
 - The ready-made ZIP files on a PC without Visual Studio
 - Real NV12, MJPEG and RGB32 cameras, and more than one camera
 
