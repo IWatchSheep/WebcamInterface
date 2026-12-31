@@ -6,7 +6,7 @@ A library that reads live webcam video on Windows, and on Linux as an early vers
 - Reads YUY2, NV12, MJPEG and RGB32 video through Windows Media Foundation, or V4L2 on Linux
 - Gives you plain RGBA pictures, always the newest one
 - Never makes your program wait for a camera
-- Reports a lost camera and lets you start again (tested with simulated cameras only, see [Test status](#test-status))
+- Reports a lost camera and lets you start again
 - Has a built-in test pattern, so you can try it without a camera
 - Comes with **Webcam Viewer**, a small window that shows the picture. See [docs/VIEWER.md](docs/VIEWER.md)
 
@@ -148,13 +148,15 @@ If your program must not wait for the camera to close, call `wc_retire` instead 
 
 **First test with a real camera in this version:** one USB webcam delivered frames for 3 seconds (640x480, YUY2) and closed properly. The packaged viewer then showed its live picture, tried by hand. The camera needs `assume_progressive`, and sends 15 instead of the offered 30 frames per second. A tool that does not use this library measured the same rate, so the library is not the cause. The camera, its driver and the PC are still open. See [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md).
 
-**Checked on a second PC with Windows 10 and a Blackweb webcam (2026-12-30):** stopping and starting again in the same program, 30 minutes without a break, unplugging the camera while it runs and plugging it back in, a camera that another program is using, and one that Windows privacy settings block. The viewer was started and stopped ten times, unplugged and closed while running, by hand. In bright light this camera sends about 24 instead of the offered 30 frames per second, also without this library. That is just under the limit of 80 %. **Not confirmed yet:** on Windows 10, each new start of the camera kept 17 more Windows handles, also without this library. Tests with the real camera showed that keeping Windows' COM system started prevents it, and the library now does this. The changed library itself has not been tested with a real camera. On the Windows 11 PC no handles were lost.
+**Checked on a second PC with Windows 10 and a Blackweb webcam (2026-12-30):** stopping and starting again in the same program, 30 minutes without a break, unplugging the camera while it runs and plugging it back in, a camera that another program is using, and one that Windows privacy settings block. The viewer was started and stopped ten times, unplugged and closed while running, by hand. In bright light this camera sends about 24 instead of the offered 30 frames per second, also without this library. That is just under the limit of 80 %. On Windows 10, each new start of the camera used to keep 17 more Windows handles, also without this library. **This is solved** for programs that start one capture again and again: on 2026-12-31 the library lost no handles there in 20 starts in a row. The formal test is still not passed, because the camera sent only 15 frames per second. On the Windows 11 PC no handles were ever lost.
 
 **Not checked yet with a real camera in this version:**
 
 - Colours and movement, judged by eye (only a first impression)
 - The ready-made ZIP files on a PC without Visual Studio
 - Real NV12, MJPEG and RGB32 cameras, and more than one camera
+
+The full list of what remains is in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).
 
 ## Good to know
 

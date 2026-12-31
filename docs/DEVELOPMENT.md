@@ -131,7 +131,7 @@ tools\lifecycle_series.ps1 -Series Compare -CameraPermission # Short comparison 
 
 ## Keeping COM started
 
-On Windows 10, every camera session costs 17 handles if nothing keeps COM started between sessions, with or without this library (test H2 in [HARDWARE_TESTS.md](HARDWARE_TESTS.md)). Keeping COM started prevents this. Media Foundation does not have to stay started.
+On Windows 10, every camera session costs 17 handles if nothing keeps COM started between sessions, with or without this library (test H2 in [HARDWARE_TESTS.md](HARDWARE_TESTS.md)). Keeping COM started prevents this. Media Foundation does not have to stay started. Confirmed with the real camera on 2026-12-31: the library alone loses no handles over 20 sessions, while plain Media Foundation still loses 17 for each.
 
 - **Who.** The reaper thread of each `CaptureService`, which lives as long as the service and does nothing else with COM. It calls `CoInitializeEx` before the first camera session, and `CoUninitialize` once, on the same thread, after its last session. `S_FALSE` is balanced like `S_OK`.
 - **When not.** Listing and the test pattern never start it.
@@ -142,7 +142,7 @@ On Windows 10, every camera session costs 17 handles if nothing keeps COM starte
 
 The platform decides what is kept: `BackendPlatform::prepare_thread` returns a `ThreadRuntime`, or nothing, as on Linux.
 
-**What this means for programs.** Use one capture for repeated camera sessions, as the viewer and `capture_probe` do. On Windows 10, a new capture for every session should still cost the handles, unless the program or another capture keeps COM started. While any thread keeps COM started this way, threads of the program that never started COM count as part of the multithreaded apartment. Before, that was so only during a session. A thread can still choose its own kind with `CoInitializeEx`.
+**What this means for programs.** Use one capture for repeated camera sessions, as the viewer and `capture_probe` do. On Windows 10, a new capture for every session should still cost the handles (not measured), unless the program or another capture keeps COM started. While any thread keeps COM started this way, threads of the program that never started COM count as part of the multithreaded apartment. Before, that was so only during a session. A thread can still choose its own kind with `CoInitializeEx`.
 
 This replaces an earlier proposal ("A1") that also kept Media Foundation started. It was never built.
 

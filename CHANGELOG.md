@@ -8,7 +8,7 @@
 - New: Linux with V4L2 (YUY2, NV12 and RGB32, and MJPEG with libjpeg-turbo). Tested with a virtual camera only.
 - Linux: a camera that was replaced after the list was made is never started by mistake.
 - Linux: nothing starts if the library cannot be kept loaded.
-- Windows: a capture keeps COM started between its camera sessions. This is meant to stop the loss of 17 handles per start on Windows 10. Tested with a real camera on Windows 11, which never had the loss. Not yet on Windows 10.
+- Windows: a capture keeps COM started between its camera sessions. This stops the loss of 17 handles per start on Windows 10, if the program starts the same capture again. Confirmed there with a real camera.
 - A failed listing, a frozen camera and a permanent failure can no longer be missed.
 
 **Programs**

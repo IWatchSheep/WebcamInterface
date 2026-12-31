@@ -18,6 +18,7 @@ Tests with a real camera, described in Milestone 2 of the [project plan](../PROJ
 | H1, second attempt | 2026-12-29 | The same with `--assume-progressive` | Probe `OK`, but **H1 not passed**: 15 instead of 30 fps |
 | Viewer, by hand | 2026-12-30 | The Author started `webcam_viewer` from `WebcamViewer-1.0.0-win64.zip`, chose the camera and pressed Start | **Live video works.** 15.0 pictures per second, 4 ms old |
 | Rate check | 2026-12-30 | `camera_rate_check --camera "USB 2.0 Camera" --seconds 5` | 15 fps without this library too, in all three formats |
+| **H2 with the changed library** | 2026-12-31 | On the second PC, see [below](#h2-with-the-changed-library-on-windows-10) | **Handles resolved: +0.** H2 **not passed**, only because of the frame rate |
 | H1 to H11 | 2026-12-30 | On the second PC, see below | H1, H2 and H7 **not passed** (rate, and H2 handles). The others pass, except the timing of H5, which is open. H12 and H13 not run |
 
 ### Viewer with a real camera, by hand
@@ -133,7 +134,7 @@ Starting and stopping Media Foundation, listing, and the library's own threads, 
 - They are lost only when Media Foundation is shut down and started again around a camera session. If it stays started, nothing grows, with or without the library. Without a camera, shutting it down and starting it again loses nothing.
 - The loss does not level off within 100 rounds, and closing the library does not give the handles back. Private memory grows with them, about 14 KB per round.
 
-**Not confirmed, still hypotheses:** which Windows component registers them (perhaps part of the Windows 10 camera path that is loaded with the camera's source), whether the kernel driver plays any part, and whether Windows 11 behaves the same. H2 stays **not passed** under its unchanged limit. What the library does about it is under "What the library does now" below.
+**Not confirmed, still hypotheses:** which Windows component registers them (perhaps part of the Windows 10 camera path that is loaded with the camera's source), whether the kernel driver plays any part, and whether Windows 11 behaves the same. What the library does about it is under "What the library does now" below.
 
 ### H2 on Windows 11, without a camera
 
@@ -173,9 +174,7 @@ The logs are in `out/lifecycle/2026-12-30_233308_Compare_Win10_second_PC`, with 
 
 ### What the library does now
 
-Since 2026-12-31, a capture keeps COM started from its first camera start until it is given up. Each session still starts and ends COM and Media Foundation itself. See "Keeping COM started" in [DEVELOPMENT.md](DEVELOPMENT.md). It is tested with fake cameras and, on Windows 11, with the real one, see the next section.
-
-**H2 stays not passed** until this changed library has run on the Windows 10 PC: the `Compare` series, where `library` must now stay within the limit without help from the test program, and then H2 itself with `capture_probe`. The limits for handles and for the rate (80 %) are unchanged, so H2 can still miss the rate limit there.
+Since 2026-12-31, a capture keeps COM started from its first camera start until it is given up. Each session still starts and ends COM and Media Foundation itself. See "Keeping COM started" in [DEVELOPMENT.md](DEVELOPMENT.md). It is tested with fake cameras and with the real one on both PCs, see the next two sections.
 
 ### The changed library on Windows 11
 
@@ -189,7 +188,39 @@ On the main PC (build 26300) on 2026-12-31 at 01:13, with the Author's permissio
 | Idle, library alone (`library-idle`, 2 x 10 s) | The camera stayed in D3 for the whole rest, both times. +0 handles |
 | **Frame rate** | **Not measured.** This series does not judge it, `capture_probe` does |
 
-So keeping COM started in the library does no harm here and does not keep the camera on. **It does not show that the loss is cured,** because this PC never had it. That needs the Windows 10 PC. The logs are in `out/lifecycle/2026-12-31_011305_Compare`, not in Git.
+So keeping COM started in the library does no harm here and does not keep the camera on. **It does not show that the loss is cured,** because this PC never had it. The next section does. The logs are in `out/lifecycle/2026-12-31_011305_Compare`, not in Git.
+
+### H2 with the changed library on Windows 10
+
+On the second PC (build 19045, driver `usbvideo` 10.0.19041.7940) on 2026-12-31 at 01:35, run by the Author with the kit from `testkit/h2_compare`. Same camera, same DLL (`72a05835...`) and same `lifecycle_check.exe` (`a8760c01...`) as in the section above. All 145 camera starts worked, and no process was left. All 15 checksums match. ChatGPT checked the results independently and came to the same numbers.
+
+**Part 1, `Compare`,** 8 of 8 runs valid, handles from round 5 to 20, limit 10:
+
+| | Started for each round | Only COM kept started | COM and Media Foundation kept started |
+|---|---|---|---|
+| Plain MF (`open`), without the library | **+255**, all `EtwRegistration` | 0 | 0 |
+| The changed library (`library`) | **0** | 0 | 0 |
+
+The first column decides: the PC still loses handles without the library, and the library now loses none without help from the test program. Alone and with 10 s of rest (`library-idle`), the camera went back to D3 and stayed there.
+
+**Part 2, the formal test H2** with `capture_probe` (`8d1d6566...`), 20 rounds in one process and one in a new process:
+
+| | Measured | Limit | |
+|---|---|---|---|
+| Handles, round 5 to 20 | 0. The count was 264 after every round | 10 | Met |
+| Private memory, round 5 to 20 | +0.13 MB | 5 MB | Met |
+| First frame | 401 to 486 ms | 5 s | Met |
+| Longest gap | 81 ms | 500 ms | Met |
+| Stopping | 463 to 501 ms | 2 s | Met |
+| Skipped frames | 0 | | |
+| Capture freed | Confirmed in both processes | | |
+| **Rate** | **14.90 to 14.92 fps, 49.7 % of the offered rate** | 80 % | **Not met, 0 of 21** |
+
+- **The handle loss is resolved for repeated sessions with one capture.** A new capture for every session was not measured. On Windows 10 it should still lose handles.
+- **H2 stays not passed,** because of the rate alone. No limit was changed.
+- **About the rate.** On 2026-12-30 the same test reached 23.5 to 24.0 fps here, in light noted as bright. The light of this run was not recorded. 15 fps is what this camera gives in normal room light, also without this library. The new code is unlikely to be the reason: the evening before, the `library` runs with the **old** library took as long (68 s) and kept the camera on as long in each round (about 2.6 s). `camera_rate_check` was not run beside this test, so this is a conclusion and not a measurement.
+
+The logs are in `out/lifecycle/2026-12-31_013521_Compare_H2_Win10_second_PC`, with the archive as it came from that PC (SHA-256 `241484fb...`). They are not in Git. What remains before a release is in [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md).
 
 ## Commands for the next tests
 
