@@ -137,7 +137,23 @@ Starting and stopping Media Foundation, listing, and the library's own threads, 
 
 ### H2 on Windows 11, without a camera
 
-On the main PC (Windows 11 Pro, now build 26300) on 2026-12-30, at commit `e521cc6`: the five runs of the `NoCamera` series with the same arguments, as five processes at the same time. All `OK`, and from round 5 to the last +0 handles each: `pattern` 50 rounds, `com-mf` 100, `com-mf` kept started 100, `list` 50, `library-list` 50. This is the same as on Windows 10. Whether a real camera loses handles on Windows 11 is **not measured yet**. The Author confirmed that both PCs were tested with the same camera, the Blackweb BWA22HO004C, so a comparison changes the PC and Windows but not the camera.
+On the main PC (Windows 11 Pro, now build 26300) on 2026-12-30, at commit `e521cc6`: the five runs of the `NoCamera` series with the same arguments, as five processes at the same time. All `OK`, and from round 5 to the last +0 handles each: `pattern` 50 rounds, `com-mf` 100, `com-mf` kept started 100, `list` 50, `library-list` 50. This is the same as on Windows 10. The same with only COM kept started: +0 as well.
+
+### H2 on Windows 11, with the camera
+
+On the main PC on 2026-12-30 at commit `3481e91`, with the Author's permission: `lifecycle_series.ps1` with `Pilot` (4 runs of 5 rounds) and `Compare`, 142 camera starts. The Author confirmed that it is the same physical camera as on the second PC (Blackweb BWA22HO004C, here `VID_1BD1&PID_284F`, driver `usbvideo` 10.0.26100.10248).
+
+| What repeats, 20 rounds, from round 5 on | Started for each round | Only COM kept started | COM and Media Foundation kept started |
+|---|---|---|---|
+| Plain MF: create the camera source, shut it down (`open`) | 0 | 0 | 0 |
+| The library (`library`) | 0 | 0 | 0 |
+
+- All 11 runs ended with `OK` by themselves. No process was left, and `async` in the pilot ended with 0 callbacks alive. Every run that read frames negotiated YUY2 640x480 30/1 fps.
+- **The loss of 17 `EtwRegistration` handles per round does not happen on this PC.** The camera is the same, so the camera alone does not cause it. The two PCs also differ in Windows version, driver version and hardware. Windows 10 is the likely difference, but this comparison does not prove it.
+- **Which of COM and Media Foundation prevents the loss is still open.** Without a loss here, the runs with only COM cannot show it. They must be repeated on the second PC.
+- The camera's power state, read from outside about three times a second, went to D0 in each round and back to D3 after it. With COM and Media Foundation kept started and 10 s of rest after a round, the camera stayed in D3 for the whole rest. So keeping them started does not keep the camera on.
+
+This is not the test H2 itself, which uses `capture_probe` and also judges the rate. H2 stays **not passed**.
 
 ## Commands for the next tests
 
