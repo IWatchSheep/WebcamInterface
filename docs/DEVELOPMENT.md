@@ -148,6 +148,14 @@ cmake -DBUILD=build -DOUTPUT=out/release -P tools/make_testkit.cmake
 
 The second command collects the kit for tests on another PC from the finished ZIPs. Its texts and scripts are in `testkit`.
 
+## Moving work to another PC
+
+Work travels as a folder with Git bundles in `git`, each with a `.refs.txt` list (`git for-each-ref --format='%(objectname) %(refname)'`), and `SHA256SUMS.txt` over all files. Copy `tools/verify_transfer.ps1` into the folder before making the checksums. It needs no repository: each bundle is unpacked and checked in a temporary one. Plain `git bundle verify` needs a repository and does not notice damaged contents.
+
+```powershell
+pwsh -NoProfile -File .\verify_transfer.ps1
+```
+
 ## How the DLL ends safely
 
 - **Staying loaded.** The first `wc_create` keeps the DLL loaded until the process ends, so a late callback never runs freed code.
