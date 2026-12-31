@@ -100,6 +100,15 @@ On the main PC (Windows 11 Pro, build 26300.10253, driver `usbvideo` 10.0.26100.
 | H10 | Skin, white, black and a waving hand looked natural. Automatic colours and range, *Treat as progressive* on | Passed, by eye |
 | H11 | Viewer closed while the camera ran: no process left after 10 seconds | Passed, by hand |
 
+**H13, the independent example project,** at 04:44 and 04:45. Commit `d438da6` in a separate copy, built with preview SDK 2 (the same library `72a05835...`). The Author's own project folder was not touched.
+
+| Program | Measured | Result |
+|---|---|---|
+| `frame_example "USB 2.0 Camera" --assume-progressive` | 78 pictures in 3 seconds including the start, average brightness 42.4 %, exit code 0 | **Passed, with the camera** |
+| `console_example` | First picture 640 x 480, 60 pictures in 2 seconds, exit code 0 | **Works, with the test pattern** |
+
+The plan asked for both programs with a camera. `console_example` cannot do that: it is the smallest program for the SDK and never uses a camera, by design. So one of the two was tested with a camera.
+
 **The first try of H3 and H6** (03:41 and 03:43) does not count. The camera ran at 99.7 % in both, and the kit marked H6 as `FAILED`. It was not a fault of the library:
 
 - **H6:** the switch had not been moved. Windows' record of camera access (`ConsentStore\webcam` in the registry) was last changed on 2026-12-27 when it was read after the first round. In the second try it changed at 04:39:00, between H6 and H6Recovery.
@@ -107,7 +116,7 @@ On the main PC (Windows 11 Pro, build 26300.10253, driver `usbvideo` 10.0.26100.
 
 The first results are kept beside the second ones.
 
-**H5, for the first time with a real camera.** Windows' first notice was about the USB device, and the camera itself followed 1050 to 1057 ms later. All notices were matched to this camera, and none was uncertain. The time to the first frame after plugging in, 4.4 s, is much longer than the usual 0.35 s and leaves only 0.6 s to the limit of 5 s. On Windows 10 it was 336 to 346 ms, with the library before its last change. Whether the camera, Windows or the library takes this time was not measured.
+**H5, for the first time with a real camera.** Windows' first notice was about the USB device, and the camera itself followed 1050 to 1057 ms later. All notices were matched to this camera, and none was uncertain. The time to the first frame after plugging in, 4.4 s, is much longer than the usual 0.35 s and leaves only 0.6 s to the limit of 5 s. On Windows 10 it was 336 to 346 ms, with the library before its last change. Whether the camera, Windows or the library takes this time was not measured. **It is recorded as passed, with a limited margin.** The Author decided on 2026-12-31 to make no further performance changes before the release.
 
 **The frame rate.** In its usual place, the camera sent nearly all of the 30 pictures it offers, for 30 minutes without a drop. In H3Recovery it sent 15.0. The Author had turned it towards a dimly lit part of the room for that test, as they reported. H6Recovery, four minutes later, reached 95.9 %. So the light is the likely reason for the 15 and 24 fps of earlier runs, which were the same without this library. It was not measured, and the exposure that the camera reports does not show it. Those rates were no fixed limit of the camera.
 

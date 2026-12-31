@@ -2,7 +2,7 @@
 
 State: 2026-12-31. Covers version 1.0.0 for Windows. H1 to H13 are the hardware tests in the [project plan](../PROJECT_PLAN.md), with results in [HARDWARE_TESTS.md](HARDWARE_TESTS.md). Each camera test needs the Author's permission.
 
-**Decided by the Author on 2026-12-31:** Windows 11 is the main system. Windows 10 is described as tested on one PC. Linux stays experimental. A faster webcam is tested before the stable release, but other work does not wait for it. All limits stay.
+**Decided by the Author on 2026-12-31:** Windows 11 is the main system. Windows 10 is described as tested on one PC. Linux stays experimental. A faster webcam is optional, for later development, and not needed for the Windows 11 release tests. No further performance changes are made before the release. All limits stay.
 
 ## 1. Library defects
 
@@ -24,7 +24,7 @@ None of these can be solved by changing the library.
 | It has no indicator light | Light tests do not apply |
 
 - [x] Run H1, H2 and H7 with a camera that really reaches 80 % of its offered rate. The Blackweb camera did so on Windows 11.
-- [ ] The faster webcam that the Author wants to test before the stable release. It is no longer needed to pass H1, H2 and H7 on Windows 11, but would be the second camera model. The Author decides.
+- Optional, after the release: a faster webcam. It would also be the second camera model.
 
 ## 3. Final hardware tests
 
@@ -38,11 +38,11 @@ Run on 2026-12-31, see [HARDWARE_TESTS.md](HARDWARE_TESTS.md#final-tests-on-wind
 |---|---|---|
 | [x] | **H1, H2, H7** | Passed, with 99.2 to 99.8 % of the offered rate |
 | [x] | **H3**, camera in use by another program, then **H3Recovery** | Passed in the second try: a clear error within 112 ms, then it worked again |
-| [x] | **H4 and H5**, three times unplugged and plugged in again | Passed. The first frame after plugging in took 4.4 s, limit 5 s |
+| [x] | **H4 and H5**, three times unplugged and plugged in again | Passed, **with a limited margin:** the first frame after plugging in took 4.4 s all three times, limit 5 s. Accepted by the Author, no change before the release |
 | [x] | **H6**, camera blocked in Windows' privacy settings, then **H6Recovery** | Passed in the second try: a clear error within 171 ms and no frame, then it worked again |
 | [x] | **H8, H9, H11** with the new viewer package | Passed, by hand |
 | [x] | **H10**, colours and movement | Passed, by eye |
-| [ ] | **H13**, both example programs with a camera | Not run |
+| [ ] | **H13**, both example programs with a camera | `frame_example` passed with the camera. `console_example` works, but only has a test pattern by design. The Author decides whether this fulfils H13 |
 | [ ] | **H12**, on a PC without Visual Studio | Both present PCs have it, so another physical PC is needed. No virtual machine or Windows Sandbox |
 
 **Windows 10: a short regression only,** because the same library was already measured there
