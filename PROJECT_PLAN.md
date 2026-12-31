@@ -20,6 +20,8 @@ Later on 2026-12-31: The short regression ran on the Windows 10 PC with the same
 
 Later on 2026-12-31: ChatGPT approved release candidate 1. The Author decided: its exact files are kept, and there are no more library, performance or limit changes before the release. H12 stays open until there is a physical PC without Visual Studio. Without one, a prerelease that names H12 as untested is prepared. The Linux source stays, but the Linux SDK is not part of the Windows release. See `docs/RELEASING.md`.
 
+Later on 2026-12-31: The Author approved going ahead with the prerelease `v1.0.0-rc.1`, with H12 named as untested. Changes before the stable release would become `rc.2`, `rc.3` and so on, and `v1.0.1` is only for corrections after it. Each push, merge, tag and publication still needs its own permission.
+
 2026-12-29: The eight milestones and decisions D1 to D4 are approved with refinements, which are included here. Milestone 3 does not start before the results of Milestone 2 have been reviewed and approved.
 
 ## 1. Direction

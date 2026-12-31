@@ -1,6 +1,8 @@
 # Changes
 
-## 1.0.0, not released yet
+## 1.0.0-rc.1, prerelease, 2026-12-31
+
+The packages have not been tested on a PC without Visual Studio yet (H12). The ready-made files are for Windows only.
 
 **Library**
 

@@ -4,7 +4,7 @@ State: 2026-12-31. Covers version 1.0.0 for Windows. H1 to H13 are the hardware 
 
 **Decided by the Author on 2026-12-31:** Windows 11 is the main system. Windows 10 is described as tested on one PC. Linux stays experimental. A faster webcam is optional, for later development, and not needed for the Windows 11 release tests. No further library or performance changes are made before the release. All limits stay.
 
-**Release candidate 1 is approved** by ChatGPT, and the Author keeps its exact files. **H12 stays open** until it can be done on a physical PC without Visual Studio. If there is none, a prerelease is possible that names H12 as untested. The Linux source stays in the project, but the Linux SDK is not part of the Windows release. How to publish is in [RELEASING.md](RELEASING.md).
+**Release candidate 1 is approved** by ChatGPT, and the Author keeps its exact files. **H12 stays open** until it can be done on a physical PC without Visual Studio. Until then, the Author approved going ahead with the prerelease `v1.0.0-rc.1`, which names H12 as untested. Changes before the stable release would become `rc.2`, `rc.3` and so on. `v1.0.1` is only for corrections after the stable `v1.0.0`. The Linux source stays in the project, but the Linux SDK is not part of the Windows release. How to publish is in [RELEASING.md](RELEASING.md).
 
 ## 1. Library defects
 
@@ -71,8 +71,9 @@ Run on 2026-12-31, see [HARDWARE_TESTS.md](HARDWARE_TESTS.md#final-tests-on-wind
 - [x] Candidate 1 reviewed: ChatGPT confirmed the checksums, the 156 files of the review package and the results archive.
 - [x] Candidate 1 kept in `out/release_candidate_1`, with a copy outside the project folder. The files to publish are in `out/release_upload`.
 - [x] Instructions with the licence duties in [RELEASING.md](RELEASING.md), and the release text in [RELEASE_NOTES.md](RELEASE_NOTES.md), written for a prerelease.
-- [ ] H12, or the Author's decision to publish a prerelease without it.
-- [ ] Set the version and date in `CHANGELOG.md`. For a stable release, adapt the release text too.
+- [x] The Author's decision to go ahead with the prerelease `v1.0.0-rc.1` without H12.
+- [x] Version and date in `CHANGELOG.md` for rc.1.
+- [ ] H12, before the stable release. Then adapt the changelog and the release text.
 - [ ] Push, merge and tag, each only with the Author's permission.
 - [ ] Upload the viewer **and Qt's source** in the same release, then publish, only with the Author's permission.
 - [ ] Download the published files again and compare the checksums.

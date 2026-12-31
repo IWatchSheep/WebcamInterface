@@ -24,7 +24,14 @@ Exactly the files of release candidate 1. They are the ones tested on both PCs, 
 | GitHub | *Set as a pre-release* ticked, not "latest" | *Set as the latest release* |
 | Text | [RELEASE_NOTES.md](RELEASE_NOTES.md) as it is | Without "release candidate 1", the box at the top and "a PC without Visual Studio (H12)" under *Not tested*. H12 is added under *Tested* |
 
-If H12 passes later, the stable release uses the same files again. If a file has to change, it gets a new version number, 1.0.1, because two different files must never have the same name.
+**Decided by the Author on 2026-12-31:** the first release is the prerelease `v1.0.0-rc.1`, with H12 named as untested.
+
+**Version numbers**
+
+- If H12 passes and nothing has to change, the stable `v1.0.0` uses the same files again.
+- If something has to change before the stable release, the next candidate is `v1.0.0-rc.2`, then `rc.3` and so on. Its new files need their own tests.
+- `v1.0.1` is only for corrections after the stable `v1.0.0`.
+- The files of rc.1 are named `1.0.0`, without `rc.1`, because they are kept exactly as tested. So the tag and the checksum tell which candidate a file is from. Files of a later candidate get its number in their name, for example `WebcamInterface-SDK-1.0.0-rc.2-win64.zip`.
 
 ## Test H12
 
@@ -60,7 +67,7 @@ Get-FileHash out/release_upload/*
 
 The first two commands must print nothing, the third `Result: OK`. Use your own Qt folder. The checksums must be those above.
 
-**2. Finish the documents.** Set the heading and date in `CHANGELOG.md`, for example `1.0.0-rc.1, prerelease, 2027-01-15`. For a stable release, also change the release text as described above and record H12. Commit locally.
+**2. Finish the documents.** Set the heading and date in `CHANGELOG.md`. For rc.1 this is done; correct the date if it is published on another day. For a stable release, also change the release text as described above and record H12. Commit locally.
 
 **3. (P) Push the branch,** and look at it on GitHub:
 
@@ -92,4 +99,4 @@ git push origin v1.0.0-rc.1
 
 ## If something is wrong afterwards
 
-Never replace a published file. Write the problem at the top of the release text. If the viewer has to go, its ZIP can be removed, and Qt's source stays as long as the viewer is offered. A corrected version gets a new number. A published tag is not moved.
+Never replace a published file. Write the problem at the top of the release text. If the viewer has to go, its ZIP can be removed, and Qt's source stays as long as the viewer is offered. A corrected version gets a new number: the next candidate before the stable release, `v1.0.1` after it. A published tag is not moved.
