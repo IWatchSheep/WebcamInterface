@@ -12,7 +12,7 @@ Later on 2026-12-31: The changed library ran with the real camera on the Windows
 
 Later on 2026-12-31: The Author decided: Windows 11 is the main system, Windows 10 is described as tested on one PC, and Linux stays experimental until it was tested on a real PC with a real camera. A faster webcam will be tested before the stable release, and other work goes on until then. Until the release, a development preview of the SDK serves the Author's own projects.
 
-Later on 2026-12-31: The final tests ran on the Windows 11 PC. H1, H2, H4, H5 and H7 to H11 passed, now with 99 % of the offered frame rate. **H6 is not passed and H3 is not proven,** probably because the camera was neither blocked nor in use at that moment. Both must be repeated.
+Later on 2026-12-31: The final tests ran on the Windows 11 PC. **H1 to H11 are passed there,** with 99 % of the offered frame rate in H1, H2 and H7. H3 and H6 passed in a second try, because the camera was neither in use nor blocked in the first. H12 and H13 are open.
 
 2026-12-29: The eight milestones and decisions D1 to D4 are approved with refinements, which are included here. Milestone 3 does not start before the results of Milestone 2 have been reviewed and approved.
 

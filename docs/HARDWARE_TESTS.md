@@ -19,7 +19,7 @@ Tests with a real camera, described in Milestone 2 of the [project plan](../PROJ
 | Viewer, by hand | 2026-12-30 | The Author started `webcam_viewer` from `WebcamViewer-1.0.0-win64.zip`, chose the camera and pressed Start | **Live video works.** 15.0 pictures per second, 4 ms old |
 | Rate check | 2026-12-30 | `camera_rate_check --camera "USB 2.0 Camera" --seconds 5` | 15 fps without this library too, in all three formats |
 | **H2 with the changed library** | 2026-12-31 | On the second PC, see [below](#h2-with-the-changed-library-on-windows-10) | **Handles resolved: +0.** H2 **not passed**, only because of the frame rate |
-| **Final tests, H1 to H11** | 2026-12-31 | `FINAL_TESTS.cmd` on the main PC (Windows 11), see [below](#final-tests-on-windows-11) | H1, H2, H4, H5, H7 to H11 **passed**. **H6 not passed and H3 not proven: both must be repeated** |
+| **Final tests, H1 to H11** | 2026-12-31 | `FINAL_TESTS.cmd` on the main PC (Windows 11), see [below](#final-tests-on-windows-11) | **All passed.** H3 and H6 in a second try, because the first one was not set up |
 | H1 to H11 | 2026-12-30 | On the second PC, see below | H1, H2 and H7 **not passed** (rate, and H2 handles). The others pass, except the timing of H5, which is open. H12 and H13 not run |
 
 ### Viewer with a real camera, by hand
@@ -78,35 +78,38 @@ On 2026-12-30, with the Author's permission: `camera_rate_check --camera "USB 2.
 
 **Next step.** The same tool in bright light, and with the same camera on the second PC. See `testkit/TESTING_GUIDE.md`, part B1.
 
-At that time H1 stayed **not passed**. The limit of 80 % stays as it is. On 2026-12-31 the same camera model on the same PC reached 99.8 %, see the next section.
+At that time H1 stayed **not passed**. The limit of 80 % stays as it is. On 2026-12-31 the same camera model on the same PC reached 99.8 %, see the next section, also about the light.
 
 ## Final tests on Windows 11
 
-On the main PC (Windows 11 Pro, build 26300.10253, driver `usbvideo` 10.0.26100.10248) on 2026-12-31 from 03:36 to 04:26. The Author ran `FINAL_TESTS.cmd` and confirmed each camera test. Test kit `77c957bd...`, library `72a05835...`, `capture_probe` `836c2d9e...`. Camera: "USB 2.0 Camera", `VID_1BD1&PID_284F`, the model of the earlier tests. The kit's checksums were right, every program ended by itself with exit code 0, and no process was left.
+On the main PC (Windows 11 Pro, build 26300.10253, driver `usbvideo` 10.0.26100.10248) on 2026-12-31 from 03:36 to 04:26, and H3 and H6 again from 04:33 to 04:39. The Author ran `FINAL_TESTS.cmd` and confirmed each camera test. Test kit `77c957bd...`, library `72a05835...`, `capture_probe` `836c2d9e...`. Camera: "USB 2.0 Camera", `VID_1BD1&PID_284F`, the model of the earlier tests. The kit's checksums were right, every program ended by itself, and no process was left.
 
 | # | Measured | Result |
 |---|---|---|
 | H1 | First frame 410 ms, **29.94 fps (99.8 %)**, longest gap 48 ms, closed after 266 ms | **Passed** |
 | H2 | 21 of 21 captures: first frame 332 to 357 ms, 99.2 to 99.3 %, longest gap 49 ms, stopped after 262 to 312 ms. From round 5 to 20: 0 handles, -0.34 MB | **Passed** |
-| H3 | 91 frames at 99.7 %, closed after 263 ms. No error, as if the camera was free | **Not proven, repeat.** See below |
-| H3Recovery | First frame 359 ms, 99.8 %, closed after 278 ms | Works, but shows no recovery if H3 was not a real H3 |
+| H3, 04:34 | With the Camera app open: error `0xC00D3704` within 112 ms, no frame, closed at once | **Passed** |
+| H3Recovery | First frame 387 ms, longest gap 80 ms, closed after 279 ms. 15.0 fps (49.9 %), see "The frame rate" | **Passed.** The rate belongs to H1 |
 | H4 | Three times: reported as lost 23, 43 and 30 ms after the last frame, stopped after 15, 15 and 0 ms, cleanup confirmed | **Passed** |
 | H5 | Three times: listed 1126, 1120 and 1147 ms after Windows' first notice, first frame 4432, 4409 and 4393 ms after the start | **Passed.** The first frame is close to its limit, see below |
-| H6 | **91 frames at 99.7 % although the camera should have been blocked** | **Not passed, repeat.** See below |
-| H6Recovery | First frame 357 ms, 99.8 %, closed after 265 ms | As for H3Recovery |
+| H6, 04:38 | With the switch off: error `0x80070005` (access denied) within 171 ms, no frame, closed at once | **Passed** |
+| H6Recovery | First frame 392 ms, longest gap 64 ms, 95.9 %, closed after 267 ms | **Passed** |
 | H7 | 30 minutes: 53,842 frames, 0 skipped, 29.91 fps (99.7 %), longest gap 49 ms, +0.01 MB and +0.9 handles against minutes 5 to 10, closed after 310 ms | **Passed** |
 | H8 | Ten starts and stops in the viewer | Passed, by hand |
 | H9 | Unplugged: a clear message. Same port, Refresh, Start: live again | Passed, by hand |
 | H10 | Skin, white, black and a waving hand looked natural. Automatic colours and range, *Treat as progressive* on | Passed, by eye |
 | H11 | Viewer closed while the camera ran: no process left after 10 seconds | Passed, by hand |
 
-**H6.** The camera ran at full speed. Either access was not switched off when the test started, or the switch does not stop this program on this Windows version. The first is more likely: H6 began 10 seconds after H4 had ended, and H6Recovery 7 seconds after H6. It is not proven, because no usable record of the switch was found: the registry entries where Windows used to note camera access do not even show the test runs of that day. On Windows 10 the same test passed on 2026-12-30: an error within 200 ms and no frame. The library asks Windows for the camera and has no way of its own around the switch.
+**The first try of H3 and H6** (03:41 and 03:43) does not count. The camera ran at 99.7 % in both, and the kit marked H6 as `FAILED`. It was not a fault of the library:
 
-**H3.** The plan accepts frames, if the camera can be shared, and the kit therefore printed `PASSED` with a condition: the other program must really have been using the camera. That is doubtful. Windows last noted a start of the Camera app at 03:39:08, before H1, where all camera programs were to be closed. H3 began at 03:41:36, 7 seconds after H2 had ended, without another noted start. An app that stayed open would not be noted again, so this is not proof.
+- **H6:** the switch had not been moved. Windows' record of camera access (`ConsentStore\webcam` in the registry) was last changed on 2026-12-27 when it was read after the first round. In the second try it changed at 04:39:00, between H6 and H6Recovery.
+- **H3:** the last start of the Camera app that Windows noted was before H1, and the camera was free. When the app really used the camera, Windows did not share it.
+
+The first results are kept beside the second ones.
 
 **H5, for the first time with a real camera.** Windows' first notice was about the USB device, and the camera itself followed 1050 to 1057 ms later. All notices were matched to this camera, and none was uncertain. The time to the first frame after plugging in, 4.4 s, is much longer than the usual 0.35 s and leaves only 0.6 s to the limit of 5 s. On Windows 10 it was 336 to 346 ms, with the library before its last change. Whether the camera, Windows or the library takes this time was not measured.
 
-**The frame rate.** The camera now sends nearly all of the 30 pictures it offers, for 30 minutes without a drop. All earlier runs with this model gave about 15 or 24 fps, also without this library. So those rates were not a fixed limit of the camera. What changed is not known. The Author was asked for bright light, but the light was not measured, and `camera_rate_check` was not run.
+**The frame rate.** In its usual place, the camera sent nearly all of the 30 pictures it offers, for 30 minutes without a drop. In H3Recovery it sent 15.0. The Author had turned it towards a dimly lit part of the room for that test, as they reported. H6Recovery, four minutes later, reached 95.9 %. So the light is the likely reason for the 15 and 24 fps of earlier runs, which were the same without this library. It was not measured, and the exposure that the camera reports does not show it. Those rates were no fixed limit of the camera.
 
 ## Second PC, 2026-12-30
 

@@ -6,11 +6,11 @@ State: 2026-12-31. Covers version 1.0.0 for Windows. H1 to H13 are the hardware 
 
 ## 1. Library defects
 
-**No defect is confirmed in the library. One result is unexplained: H6 on Windows 11.**
+**No open defect is known in the library.**
 
 - [x] 17 handles lost at each camera start on Windows 10: **resolved for repeated sessions with one capture**, confirmed with the camera.
 - [x] H5 was measured from the probe's own request. It now begins with Windows' first notice about exactly this camera. Confirmed with the camera on Windows 11, three times.
-- [ ] H6 on Windows 11 delivered frames although the camera should have been blocked. Probably the switch was not off, but **until H6 is repeated, a defect is not ruled out.**
+- [x] The first try of H6 on Windows 11 delivered frames. The privacy switch had not been moved. The repetition passed.
 - [ ] Documented limit, not planned to change: a program that creates a **new** capture for each session on Windows 10 should still lose handles, because Windows itself loses them. This case has not been measured.
 
 ## 2. Hardware limitations
@@ -19,7 +19,7 @@ None of these can be solved by changing the library.
 
 | Limitation | Effect |
 |---|---|
-| The Blackweb camera does not always send the 30 pictures per second it offers. On Windows 11 it sent 29.9 on 2026-12-31, but 15 before that. On Windows 10 it sent 15 to 24. A tool without this library measured 15 and 24 too. The reason is not known, perhaps light | **H1, H2 and H7 are passed on Windows 11 and not on Windows 10.** The limit stays at 80 % |
+| The Blackweb camera does not always send the 30 pictures per second it offers. On Windows 11 it sent 29.9 in its usual place and 15 towards a dimly lit part of the room. On Windows 10 it sent 15 to 24. A tool without this library measured 15 and 24 too. The light is the likely reason | **H1, H2 and H7 are passed on Windows 11 and not on Windows 10.** The limit stays at 80 % |
 | It marks normal video as interlaced | Needs `assume_progressive` |
 | It has no indicator light | Light tests do not apply |
 
@@ -37,15 +37,13 @@ Run on 2026-12-31, see [HARDWARE_TESTS.md](HARDWARE_TESTS.md#final-tests-on-wind
 | | Test | Result |
 |---|---|---|
 | [x] | **H1, H2, H7** | Passed, with 99.2 to 99.8 % of the offered rate |
-| [ ] | **H3**, camera in use by another program, then **H3Recovery** | **Repeat.** Frames came, but it is not proven that the other program was using the camera |
+| [x] | **H3**, camera in use by another program, then **H3Recovery** | Passed in the second try: a clear error within 112 ms, then it worked again |
 | [x] | **H4 and H5**, three times unplugged and plugged in again | Passed. The first frame after plugging in took 4.4 s, limit 5 s |
-| [ ] | **H6**, camera blocked in Windows' privacy settings, then **H6Recovery** | **Not passed, repeat.** Frames came. Probably access was not switched off |
+| [x] | **H6**, camera blocked in Windows' privacy settings, then **H6Recovery** | Passed in the second try: a clear error within 171 ms and no frame, then it worked again |
 | [x] | **H8, H9, H11** with the new viewer package | Passed, by hand |
 | [x] | **H10**, colours and movement | Passed, by eye |
 | [ ] | **H13**, both example programs with a camera | Not run |
 | [ ] | **H12**, on a PC without Visual Studio | Both present PCs have it, so another physical PC is needed. No virtual machine or Windows Sandbox |
-
-To repeat only the open ones: `FINAL_TESTS.cmd -Only H3,H3Recovery,H6,H6Recovery`. For H3, look at the picture in the Camera app before typing YES. For H6, check that the Camera setting for desktop apps really shows *Off*.
 
 **Windows 10: a short regression only,** because the same library was already measured there
 
