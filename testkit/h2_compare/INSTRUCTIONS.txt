@@ -1,10 +1,10 @@
-H2 COMPARISON ON THE WINDOWS 10 PC
-==================================
+H2 ON THE WINDOWS 10 PC, WITH THE CHANGED LIBRARY
+=================================================
 
-It finds out what must stay started so that Windows 10 loses no handles:
-nothing, only COM, or COM and Media Foundation. Nothing needs to be built or
-installed. It takes about 5 minutes and turns the camera on and off 122 times.
-No picture is shown, saved or sent.
+Part 1 compares: does the library now lose no handles without any help?
+Part 2 is the formal test H2: 20 captures in one program and one in a new one.
+Nothing needs to be built or installed. Both together take about 8 minutes and
+turn the camera on and off 124 and 21 times. No picture is shown, saved or sent.
 
 
 THE TEST
@@ -12,17 +12,20 @@ THE TEST
 1. Copy this whole folder from the USB drive to the Windows 10 PC, for example
    to the Desktop.
 2. Plug in the Blackweb camera, "USB 2.0 Camera". Close every program that uses
-   a camera.
+   a camera. Use the same bright light as before, because the camera is slower
+   in a dim room.
 3. Double-click START_TEST.cmd.
    If Windows shows a blue warning, choose "More info", then "Run anyway".
-4. It checks the files, the program and the camera first. The camera is still off.
-5. Type YES in capital letters to allow the camera, then press Enter.
-   Anything else ends the test without turning it on.
-6. Do not unplug the camera and do not start other camera programs until
-   "Measurement:" appears.
+4. It checks the files, the programs and the camera first. The camera is still off.
+5. Type YES in capital letters to allow part 1, then press Enter.
+   Anything else ends the test without turning the camera on.
+6. When part 1 is finished, it asks again. Type YES to allow part 2.
+7. Do not unplug the camera and do not start other camera programs until
+   "H2 result:" appears.
 
-"COMPLETE" means that all 7 runs gave valid numbers. "OVER THE LIMIT" is then a
-result and not a fault: it is expected for the runs that lost handles before.
+"COMPLETE" means that the numbers are valid. In part 1, "OVER THE LIMIT" is
+expected for "01_open", which does not use the library. In part 2, handles and
+frame rate are judged separately. "NOT PASSED" is a result and not a fault.
 
 If it says "NOT STARTED", the line tells why, and the camera stayed off.
 If it says "NOT COMPLETE", do not run it again. Bring the results back.
@@ -39,9 +42,10 @@ BRING THE RESULTS BACK
 WHAT IS IN HERE
 
 START_TEST.cmd        Starts the test
-run_test.ps1          Checks, permission, power state, summary
-lifecycle_series.ps1  Runs each measurement with a time limit
-program\              The same program and DLL as in the Windows 11 test, and
+run_test.ps1          Checks, permission, part 1, power state, summary
+lifecycle_series.ps1  Runs each measurement of part 1 with a time limit
+h2_test.ps1           Part 2 with its limits
+program\              The same programs and DLL as in the Windows 11 test, and
                       Microsoft's C++ runtime files
 LICENSE               The licence of this project
 SHA256SUMS.txt        Checksums of all files above

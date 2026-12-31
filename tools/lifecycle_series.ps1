@@ -58,7 +58,8 @@ $runs = switch ($Series) {
         @{ Name = 'library-persistent'; Limit = 300; Arguments = (Library 30 5 -Persistent) }
     }
     # Short comparison of two computers. 20 rounds judged from round 5 is exactly the window of test H2.
-    # The last run idles 10 s after each stop, to see from outside that the camera is closed meanwhile.
+    # The last two idle 10 s after each stop, to see from outside that the camera is closed meanwhile.
+    # "library" and "library-idle" get no help from the program: only the library itself keeps COM started.
     'Compare' {
         @{ Name = 'open'; Limit = 120; Arguments = (Plain 'open' 20 5) }
         @{ Name = 'library'; Limit = 180; Arguments = (Library 20 5) }
@@ -67,6 +68,7 @@ $runs = switch ($Series) {
         @{ Name = 'open-persistent'; Limit = 120; Arguments = (Plain 'open' 20 5 -Persistent) }
         @{ Name = 'library-persistent'; Limit = 180; Arguments = (Library 20 5 -Persistent) }
         @{ Name = 'library-persistent-idle'; Limit = 90; Arguments = (Library 2 1 -Persistent) + @('--settle', '10000') }
+        @{ Name = 'library-idle'; Limit = 90; Arguments = (Library 2 1) + @('--settle', '10000') }
     }
     'Long' {
         @{ Name = 'library-100'; Limit = 600; Arguments = (Library 100 5) }

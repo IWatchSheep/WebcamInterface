@@ -101,6 +101,8 @@ To try it without a camera, load the kernel's virtual one with `sudo modprobe vi
 
 `lifecycle_check` (Windows only, a diagnostic, not in the SDK) repeats one part of a capture's life and counts the process's handles by type, its threads and its memory after every round. It reads only its own process, so it needs no administrator rights. It was written for test H2, where each new start of a camera kept 17 handles. A count Windows could not give is shown as `?`, never as 0, and types that do not add up to the total make the result `UNCERTAIN` (exit code 3).
 
+**Closed and freed are two moments.** `wc_try_destroy` proves that the session is over and the camera free. The library ends COM and frees the capture a moment later on its own threads, and only then does `wc_retired_count()` go back to 0. `lifecycle_check` and `capture_probe` print both moments and wait up to 10 seconds for the second one before they measure "after closing". If it does not come, they report `CLEANUP NOT CONFIRMED` and fail. The limits for closing in the hardware tests are about the first moment, `Session closed after`.
+
 | Mode | What repeats | Camera |
 |---|---|---|
 | `pattern` | The library with the test pattern: start, frames, stop, confirmed cleanup | None |
@@ -119,7 +121,7 @@ tools\lifecycle_series.ps1 -Series Pilot -CameraPermission   # Only after the Au
 tools\lifecycle_series.ps1 -Series Compare -CameraPermission # Short comparison of two computers, also only then
 ```
 
-**On a PC without the project.** `testkit/h2_compare/make_kit.ps1 -Output FOLDER` collects the Release program, its DLL, the C++ runtime and scripts for the `Compare` series. It needs only Windows PowerShell 5.1 there, and asks before it turns the camera on. Its summary says `COMPLETE` only if all seven runs hold valid measurements. More handles than the H2 limit allows are a valid measurement.
+**On a PC without the project.** `testkit/h2_compare/make_kit.ps1 -Output FOLDER` collects the Release program, its DLL, the C++ runtime and scripts for the `Compare` series. It needs only Windows PowerShell 5.1 there, and asks before it turns the camera on. Its summary says `COMPLETE` only if all eight runs hold valid measurements. More handles than the H2 limit allows are a valid measurement. After that, `h2_test.ps1` runs the formal test H2 with `capture_probe`, with its own permission, and judges handles and frame rate separately. `h2_test.ps1 -Folder FOLDER -Program capture_probe.exe -Pattern` tries it without a camera.
 
 **`async` compared with the library.** The same: one read at a time, issued and awaited by the thread that owns the reader, the same reader settings, frame memory locked and unlocked, then `Flush`, waiting for `OnFlush` and for running callbacks, releasing the reader and the callback, waiting until the callback object is gone, and only then `IMFMediaSource::Shutdown`. Different: frames are not converted to RGBA, the buffer is always locked with `Lock`, while the library uses `Lock2DSize` when the buffer offers it, no freshness or format-change handling, and there is no `CaptureService`, catalogue or C interface around it. A difference in handles between `async` and `library` points to those parts.
 

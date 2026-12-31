@@ -406,6 +406,8 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
             PROBE.Stranger
             PROBE.LongRun
             PROBE.Closing
+            PROBE.FreedLater
+            PROBE.NeverFreed
         )
         target_sources(webcam_capture_probe_tests PRIVATE tools/probe.cpp tools/process_use.cpp src/capture_api.cpp)
         target_compile_definitions(webcam_capture_probe_tests PRIVATE WEBCAM_INTERFACE_STATIC)

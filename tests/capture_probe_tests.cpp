@@ -1,5 +1,6 @@
 // Runs capture_probe with the library linked in statically and fake cameras.
 
+#include "../tools/closing.hpp"
 #include "../tools/probe.hpp"
 #include "capture_test_support.hpp"
 #include "process_runtime.hpp"
@@ -212,6 +213,43 @@ void test_closing() {
     CHECK(text.str().find("Closing failed") != std::string::npos);
 }
 
+// Giving COM back takes a while after the session is closed. The probe must wait for it.
+void test_freed_later() {
+    use_two_names();
+    g_script->frames = 1'000'000;
+    g_script->frame_interval_ms = 5;
+    g_script->hang_at = Stage::giving_back;
+    bool still_there{};
+    std::thread helper([&]() {
+        wait_until([]() { return g_script->hold.entered(); }, "Giving back did not begin.");
+        still_there = !wait_until_freed(std::chrono::milliseconds{300}) && g_script->given_back.load() == 0;
+        g_script->hold.release();
+    });
+    const auto result = probe({"--camera", "Left camera", "--seconds", "1"});
+    helper.join();
+    CHECK(still_there);
+    CHECK_EQ(result.code, EXIT_SUCCESS);
+    CHECK_EQ(g_script->given_back.load(), 1);
+    const auto closed = result.text.find("Session closed after");
+    const auto freed = result.text.find("Capture freed after");
+    CHECK(closed != std::string::npos && freed != std::string::npos && closed < freed);
+    CHECK(freed < result.text.find("Process after closing"));
+}
+
+// Giving COM back never ends. The session is closed, but success would be a false report.
+void test_never_freed() {
+    use_two_names();
+    g_script->frames = 1'000'000;
+    g_script->frame_interval_ms = 5;
+    g_script->hang_at = Stage::giving_back;
+    const auto result = probe({"--camera", "Left camera", "--seconds", "1"});
+    CHECK(result.failed_with("CLEANUP NOT CONFIRMED"));
+    CHECK(result.text.find("Session closed after") != std::string::npos);
+    CHECK(result.text.find("Capture freed after") == std::string::npos);
+    CHECK(result.text.find("Process after closing") == std::string::npos);
+    CHECK_EQ(g_script->given_back.load(), 0);
+}
+
 } // namespace
 
 webcam_interface::CaptureRuntime& webcam_interface::process_runtime() {
@@ -230,7 +268,9 @@ int main(int argc, char** argv) {
         TestCase{"PROBE.Return", test_return},
         TestCase{"PROBE.Stranger", test_stranger},
         TestCase{"PROBE.LongRun", test_long_run},
-        TestCase{"PROBE.Closing", test_closing}
+        TestCase{"PROBE.Closing", test_closing},
+        TestCase{"PROBE.FreedLater", test_freed_later},
+        TestCase{"PROBE.NeverFreed", test_never_freed}
     };
     return run_tests(tests, argc, argv);
 }

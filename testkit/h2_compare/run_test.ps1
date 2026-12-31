@@ -1,4 +1,5 @@
-# The H2 comparison on another PC: which part must stay started so that no handles are lost?
+# Part 1, the H2 comparison on another PC: does the library lose no handles without help?
+# Part 2, the formal test H2 (h2_test.ps1), with its own permission.
 # Checks the kit and the camera, asks for permission, runs the series "Compare" under its time limits,
 # reads the camera's power state from outside meanwhile, and collects everything in "results".
 # Works in Windows PowerShell 5.1. Changes nothing outside "results" except temporary files.
@@ -11,9 +12,10 @@ $trialLimit = 30 # Seconds for the trial without a camera, which normally takes 
 # The runs of the series "Compare", and the rounds each must have been judged over.
 $expected = [ordered]@{
     '01_open' = 5, 20; '02_library' = 5, 20; '03_open-persistent-com' = 5, 20; '04_library-persistent-com' = 5, 20
-    '05_open-persistent' = 5, 20; '06_library-persistent' = 5, 20; '07_library-persistent-idle' = 1, 2
+    '05_open-persistent' = 5, 20; '06_library-persistent' = 5, 20; '07_library-persistent-idle' = 1, 2; '08_library-idle' = 1, 2
 }
 $program = Join-Path $PSScriptRoot 'program\lifecycle_check.exe'
+$probe = Join-Path $PSScriptRoot 'program\capture_probe.exe'
 $results = Join-Path $PSScriptRoot 'results'
 
 function Stop-Test($text) { Write-Host "`nNOT STARTED: $text" -ForegroundColor Red; exit 1 }
@@ -33,9 +35,9 @@ foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'program')
 }
 Write-Host "   $($listed.Count) files are right."
 
-Write-Host '2. Starting the program without a camera ...'
-$start = New-Object Diagnostics.ProcessStartInfo $program
-$start.Arguments = '--mode com-mf --cycles 3 --settle 100 --from 1 --persistent-com'
+Write-Host '2. Starting the programs without a camera ...'
+foreach ($try in @($program, '--mode com-mf --cycles 3 --settle 100 --from 1 --persistent-com'), @($probe, '--seconds 1')) {
+$start = New-Object Diagnostics.ProcessStartInfo $try[0], $try[1]
 $start.UseShellExecute = $false
 $start.RedirectStandardOutput = $true
 $trial = [Diagnostics.Process]::Start($start)
@@ -47,7 +49,8 @@ if (-not $trial.WaitForExit($trialLimit * 1000)) {
 }
 $lines = if ($output.Wait(5000)) { $output.Result -split "`r?`n" } else { @() }
 if ($trial.ExitCode -ne 0 -or $lines -cnotcontains 'OK') { $lines | Write-Host; Stop-Test "The program does not run here (exit code $($trial.ExitCode))." }
-Write-Host '   It works.'
+}
+Write-Host '   They work.'
 
 Write-Host '3. Looking for the camera. It is not turned on ...'
 $named = @(Get-PnpDevice -Class Camera, Image -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -ceq $cameraName })
@@ -62,7 +65,7 @@ $windows = Get-CimInstance Win32_OperatingSystem
 Write-Host "   $($windows.Caption) $($windows.Version)"
 if ($CheckOnly) { Write-Host "`nEverything is ready. No camera was turned on."; exit 0 }
 
-Write-Host "`nThe test now starts and stops this camera 122 times. It takes about 5 minutes."
+Write-Host "`nPART 1 of 2, the comparison. It starts and stops this camera 124 times. It takes about 5 minutes."
 Write-Host 'Pictures are not shown, saved or sent. Close other programs that use the camera, and do not unplug it.'
 if ((Read-Host 'Type YES to allow it') -cne 'YES') { Stop-Test 'Not allowed. The camera was not turned on.' }
 
@@ -104,6 +107,7 @@ $driver = (Get-PnpDeviceProperty -InstanceId $device -KeyName 'DEVPKEY_Device_Dr
 $service = (Get-PnpDeviceProperty -InstanceId $device -KeyName 'DEVPKEY_Device_Service').Data
 $text = @("Windows: $($windows.Caption) $($windows.Version)", "Camera: $cameraName, $device", "Driver: $service $driver",
     "Program: $((Get-FileHash $program).Hash.ToLower())", "Series exit code: $code",
+    "Probe: $((Get-FileHash $probe).Hash.ToLower())", "Library: $((Get-FileHash (Join-Path $PSScriptRoot 'program\webcam_interface.dll')).Hash.ToLower())",
     "Programs left: $(@(Get-Process lifecycle_check -ErrorAction SilentlyContinue).Count)", '',
     "Handle growth from round 5 to 20, unchanged limit of H2: $limit")
 $valid = 0
@@ -145,10 +149,22 @@ foreach ($name in $expected.Keys) {
 $complete = $code -eq 0 -and $valid -eq $expected.Count
 $text += '', "Valid measurements: $valid of $($expected.Count)", "Measurement: $(if ($complete) { 'COMPLETE' } else { 'NOT COMPLETE' })"
 Write-Lines (Join-Path $folder 'SUMMARY.txt') $text
-$sums = Get-ChildItem -LiteralPath $folder -File | Sort-Object Name | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLower()) *$($_.Name)" }
+function Write-Sums {
+$sums = Get-ChildItem -LiteralPath $folder -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLower()) *$($_.Name)" }
 Write-Lines (Join-Path $folder 'SHA256SUMS.txt') $sums
+}
+Write-Sums
 
 Write-Host ''
 $text | Write-Host
 Write-Host "`nThe results are in $folder"
 if (-not $complete) { Write-Host 'Do not run it again. Bring the results back first, so the cause can be found.' -ForegroundColor Yellow; exit 1 }
+
+Write-Host "`nPART 2 of 2, the formal test H2. It starts and stops this camera 21 times and takes about 1 minute."
+Write-Host 'Use the usual bright light. Pictures are not shown, saved or sent.'
+if ((Read-Host 'Type YES to allow it') -cne 'YES') { Write-Host 'Part 2 was not run. Part 1 is saved.' -ForegroundColor Yellow; exit 1 }
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'h2_test.ps1') -Folder $folder -Program $probe -Camera $cameraName -CameraPermission | Write-Host
+$code = $LASTEXITCODE
+Write-Sums
+Write-Host "`nAll results are in $folder"
+if ($code -ne 0) { Write-Host 'Do not run it again. Bring the results back first, so the cause can be found.' -ForegroundColor Yellow; exit 1 }

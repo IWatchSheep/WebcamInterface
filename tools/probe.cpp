@@ -1,5 +1,7 @@
 #include "probe.hpp"
 
+#include "closing.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -511,11 +513,18 @@ bool close_capture(wc_capture*& capture) {
     wc_error error;
     wc_init_error(&error);
     const auto begin = Clock::now();
+    const auto elapsed = [begin]() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begin).count();
+    };
     for (;;) {
         const auto result = wc_try_destroy(&capture, &error);
         if (result == WC_OK) {
-            std::cout << "Closed after "
-                      << std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begin).count() << " ms\n";
+            // The tests' limits for closing are about this moment: the camera is free from here on.
+            std::cout << "Session closed after " << elapsed() << " ms\n";
+            if (!wait_until_freed(kStopLimit)) {
+                return fail("CLEANUP NOT CONFIRMED: the session is closed, but the library did not free the capture in time.");
+            }
+            std::cout << "Capture freed after " << elapsed() << " ms\n";
             return true;
         }
         if (result != WC_ERROR_BUSY) {
@@ -566,11 +575,15 @@ int run_probe(const std::vector<std::string>& given) {
             } else {
                 print_use("before the start");
                 good = run_once(capture, *device, *arguments, arguments->seconds).good;
-                print_use("at the end");
+                print_use("at the end, before closing");
             }
         }
     }
-    good = close_capture(capture) && good;
+    if (close_capture(capture)) {
+        print_use("after closing");
+    } else {
+        good = false;
+    }
     std::cout << (good ? "OK\n" : "FAILED\n");
     return good ? EXIT_SUCCESS : EXIT_FAILURE;
 }

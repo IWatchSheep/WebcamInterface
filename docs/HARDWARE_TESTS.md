@@ -173,9 +173,23 @@ The logs are in `out/lifecycle/2026-12-30_233308_Compare_Win10_second_PC`, with 
 
 ### What the library does now
 
-Since 2026-12-31, a capture keeps COM started from its first camera start until it is given up. Each session still starts and ends COM and Media Foundation itself. See "Keeping COM started" in [DEVELOPMENT.md](DEVELOPMENT.md). This is tested with fake cameras only.
+Since 2026-12-31, a capture keeps COM started from its first camera start until it is given up. Each session still starts and ends COM and Media Foundation itself. See "Keeping COM started" in [DEVELOPMENT.md](DEVELOPMENT.md). It is tested with fake cameras and, on Windows 11, with the real one, see the next section.
 
 **H2 stays not passed** until this changed library has run on the Windows 10 PC: the `Compare` series, where `library` must now stay within the limit without help from the test program, and then H2 itself with `capture_probe`. The limits for handles and for the rate (80 %) are unchanged, so H2 can still miss the rate limit there.
+
+### The changed library on Windows 11
+
+On the main PC (build 26300) on 2026-12-31 at 01:13, with the Author's permission: `Compare`, now with 8 runs and 124 camera starts. The library is the one of commit `35c7154` (`webcam_interface.dll`, SHA-256 `72a05835...`). `lifecycle_check.exe` (`a8760c01...`) now waits until the capture is freed before it measures "after closing".
+
+| | Result |
+|---|---|
+| Runs | 8 of 8 `OK`, ended by themselves, no process left |
+| **Handles**, round 5 to 20 | **0 in all six runs that are judged**, limit 10. This includes `library`, where nothing but the library keeps COM started |
+| Cleanup | Confirmed in all five library runs. The capture was freed 27 to 37 ms after closing began |
+| Idle, library alone (`library-idle`, 2 x 10 s) | The camera stayed in D3 for the whole rest, both times. +0 handles |
+| **Frame rate** | **Not measured.** This series does not judge it, `capture_probe` does |
+
+So keeping COM started in the library does no harm here and does not keep the camera on. **It does not show that the loss is cured,** because this PC never had it. That needs the Windows 10 PC. The logs are in `out/lifecycle/2026-12-31_011305_Compare`, not in Git.
 
 ## Commands for the next tests
 

@@ -36,6 +36,7 @@
 #include <mfreadwrite.h>
 #include <wrl/client.h>
 
+#include "closing.hpp"
 #include "handle_census.hpp"
 #include "webcam_interface/capture_api.h"
 
@@ -932,13 +933,25 @@ Outcome library_cycle(Library& library, const Arguments& arguments, ModeRecord& 
     return good ? Outcome::ok : Outcome::failed;
 }
 
+// Returns true only when the capture is freed, and with it the COM the library kept started. The
+// measurements after closing mean nothing before that.
 bool library_close(Library& library) {
     wc_error error;
     wc_init_error(&error);
-    const auto deadline = Clock::now() + kStopLimit;
+    const auto begin = Clock::now();
+    const auto deadline = begin + kStopLimit;
+    const auto elapsed = [begin]() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begin).count();
+    };
     while (library.capture != nullptr) {
         const auto result = wc_try_destroy(&library.capture, &error);
         if (result == WC_OK) {
+            std::cout << "Session closed after " << elapsed() << " ms\n";
+            if (!wait_until_freed(kStopLimit)) {
+                std::cout << "The library did not free the capture within " << kStopLimit.count() << " s.\n";
+                return false;
+            }
+            std::cout << "Capture freed after " << elapsed() << " ms\n";
             return true;
         }
         if (result != WC_ERROR_BUSY || Clock::now() > deadline) {
@@ -1041,7 +1054,10 @@ int run(const Arguments& arguments, int argc, wchar_t** argv) {
         prepared = library_prepare(library, arguments);
     }
     if (!prepared) {
-        library_close(library);
+        if (!library_close(library)) {
+            std::cout << "CLEANUP NOT CONFIRMED\n";
+            held.abandon();
+        }
         held.finish();
         std::cout << "FAILED\n";
         return 1;
@@ -1107,7 +1123,7 @@ int run(const Arguments& arguments, int argc, wchar_t** argv) {
     // Something may still use COM and Media Foundation after an unconfirmed cleanup, so they stay started.
     const bool closed = library.capture == nullptr || library_close(library);
     bool platform_closed = true;
-    if (worst == Outcome::kept) {
+    if (worst == Outcome::kept || !closed) {
         held.abandon();
     } else {
         platform_closed = held.finish();
@@ -1138,15 +1154,19 @@ int run(const Arguments& arguments, int argc, wchar_t** argv) {
     if (record.changed) {
         std::cout << "The negotiated mode changed between rounds.\n";
     }
-    std::cout << "After closing everything: " << count_text(at_end.handles) << " handles, "
+    const bool confirmed = closed && worst != Outcome::kept;
+    if (!confirmed) {
+        std::cout << "CLEANUP NOT CONFIRMED. The last numbers were taken while something may still be open.\n";
+    }
+    std::cout << (confirmed ? "After closing everything: " : "At the end: ") << count_text(at_end.handles) << " handles, "
               << count_text(at_end.threads) << " threads\n";
 
     const std::string judged_title = "Round " + std::to_string(from);
-    const char* titles[]{"Before", "Setup", "Round 1", judged_title.c_str(), "Last round", "Closed"};
+    const char* titles[]{"Before", "Setup", "Round 1", judged_title.c_str(), "Last round", confirmed ? "Closed" : "At end"};
     const HandleCensus columns[]{before, after_setup, rounds.front(), judged, last, at_end};
     std::cout << "\nChange = last round minus round " << from << '\n';
     print_handle_types(titles, columns, 5, 3);
-    std::cout << "\nChange = after closing minus before\n";
+    std::cout << (confirmed ? "\nChange = after closing minus before\n" : "\nChange = at the end minus before\n");
     print_handle_types(titles, columns, 6, 0);
 
     bool certain = true;
