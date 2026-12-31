@@ -98,17 +98,28 @@ To try it without a camera, load the kernel's virtual one with `sudo modprobe vi
 
 ## Finding lost handles
 
-`lifecycle_check` (Windows only, not in the SDK) repeats one part of a capture's life and counts the process's handles by type, its threads and its memory after every round. It reads only its own process, so it needs no administrator rights. It was written for test H2, where each new start of a camera kept 17 handles.
+`lifecycle_check` (Windows only, a diagnostic, not in the SDK) repeats one part of a capture's life and counts the process's handles by type, its threads and its memory after every round. It reads only its own process, so it needs no administrator rights. It was written for test H2, where each new start of a camera kept 17 handles. A count Windows could not give is shown as `?`, never as 0, and types that do not add up to the total make the result `UNCERTAIN` (exit code 3).
 
 | Mode | What repeats | Camera |
 |---|---|---|
 | `pattern` | The library with the test pattern: start, frames, stop, confirmed cleanup | None |
 | `com-mf` | COM and Media Foundation started and shut down | None |
 | `list`, `library-list` | Listing the cameras, with plain Media Foundation or with the library | Listed, not turned on |
-| `open`, `sync`, `async` | Plain Media Foundation, without this library: open and close the camera; read synchronously; read with a callback, the same settings, Flush and Shutdown as the library | **Turned on**, chosen with `--camera "NAME"` |
-| `library` | The library, like `capture_probe --repeat` | **Turned on**, chosen with `--camera "NAME"` |
+| `open`, `sync`, `async` | Plain Media Foundation, without this library: open and close the camera; read synchronously; read asynchronously as the library does | **Turned on** |
+| `library` | The library, like `capture_probe --repeat` | **Turned on** |
 
-`--persistent-mf` keeps COM and Media Foundation started for the whole run. `--from` and `--max-growth` judge the growth after the first rounds, which may start things that are kept on purpose. Run each mode in a new process, so the results can be compared. `TOOL.LifecyclePattern` and `MF.RepeatedSessionsKeepHandles` repeat this check without a camera in the normal tests.
+Camera modes need `--camera "NAME"` with the exact name. The plain ones also need the mode, `--format YUY2 --width 640 --height 480 --fps 30` for example: use the one the library chose, which `capture_probe` prints as `Source:`. They set it as the library does (`SetNativeMediaType`, then only the output format) and print what was negotiated, including whether the video is progressive. `--persistent-mf` keeps COM and Media Foundation started for the whole run. `--from` and `--max-growth` judge the growth after the first rounds.
+
+**Safety.** Run camera modes only through `tools/lifecycle_series.ps1`, which starts each run in a new process with a time limit, because a driver may block any call. A failed round ends the run, and a failed run ends the series. If a flush, the release of the callback or the shutdown of the source cannot be confirmed, the objects that may still be in use are kept on purpose and COM and Media Foundation stay started. Camera series need `-CameraPermission`.
+
+```powershell
+tools\lifecycle_series.ps1 -Series NoCamera
+tools\lifecycle_series.ps1 -Series Pilot -CameraPermission   # Only after the Author agreed
+```
+
+**`async` compared with the library.** The same: one read at a time, issued and awaited by the thread that owns the reader, the same reader settings, frame memory locked and unlocked, then `Flush`, waiting for `OnFlush` and for running callbacks, releasing the reader and the callback, waiting until the callback object is gone, and only then `IMFMediaSource::Shutdown`. Different: frames are not converted to RGBA, the buffer is always locked with `Lock`, while the library uses `Lock2DSize` when the buffer offers it, no freshness or format-change handling, and there is no `CaptureService`, catalogue or C interface around it. A difference in handles between `async` and `library` points to those parts.
+
+`TOOL.LifecyclePattern` and `MF.RepeatedSessionsKeepHandles` repeat the check without a camera in the normal tests.
 
 [Sysinternals Handle](https://learn.microsoft.com/sysinternals/downloads/handle) (`handle64 -s -p PID`) gives a second opinion from outside the process. Without administrator rights it cannot name all types.
 

@@ -1,0 +1,127 @@
+# Runs a series of lifecycle_check experiments, each in a new process with a time limit, for test H2.
+#
+# A camera driver may block any call, so the time limit is kept here, outside the program. The series
+# stops at the first run that fails, is uncertain, runs out of time or leaves a process behind, so a
+# camera in an unknown state is not used again. Every run is written to its own file with its exact
+# command. Series that turn a camera on need -CameraPermission, given only after the Author agreed.
+param(
+    [Parameter(Mandatory)][ValidateSet('NoCamera', 'Pilot', 'Main', 'Long')][string]$Series,
+    [string]$Camera = 'USB 2.0 Camera',
+    [string]$Program = (Join-Path $PSScriptRoot '..\build\Release\lifecycle_check.exe'),
+    [string]$OutputFolder = (Join-Path $PSScriptRoot '..\out\lifecycle'),
+    [switch]$CameraPermission
+)
+$ErrorActionPreference = 'Stop'
+if ($Camera.Contains('"')) { 'The name cannot contain quotation marks.'; exit 2 }
+$Program = (Resolve-Path $Program).Path
+
+# The mode this library chose for the camera in H1 to H7 ("Source: 640x480, YUY2, 30 fps offered").
+$cameraMode = @('--format', 'YUY2', '--width', '640', '--height', '480', '--fps', '30')
+function Plain($mode, $rounds, $from, [switch]$Persistent) {
+    $arguments = @('--mode', $mode, '--camera', $Camera) + $cameraMode + @('--cycles', "$rounds", '--frames', '30', '--from', "$from")
+    if ($Persistent) { $arguments += '--persistent-mf' }
+    $arguments
+}
+function Library($rounds, $from, [switch]$Persistent) {
+    $arguments = @('--mode', 'library', '--camera', $Camera, '--assume-progressive', '--cycles', "$rounds", '--frames', '30', '--from', "$from")
+    if ($Persistent) { $arguments += '--persistent-mf' }
+    $arguments
+}
+
+$runs = switch ($Series) {
+    'NoCamera' {
+        @{ Name = 'pattern'; Limit = 300; Arguments = @('--mode', 'pattern', '--cycles', '50', '--frames', '30') }
+        @{ Name = 'com-mf'; Limit = 300; Arguments = @('--mode', 'com-mf', '--cycles', '100', '--settle', '300') }
+        @{ Name = 'com-mf-persistent'; Limit = 300; Arguments = @('--mode', 'com-mf', '--cycles', '100', '--settle', '300', '--persistent-mf') }
+        @{ Name = 'list'; Limit = 300; Arguments = @('--mode', 'list', '--cycles', '50', '--settle', '300') }
+        @{ Name = 'library-list'; Limit = 300; Arguments = @('--mode', 'library-list', '--cycles', '50', '--settle', '300') }
+    }
+    'Pilot' {
+        @{ Name = 'open'; Limit = 120; Arguments = (Plain 'open' 5 2) }
+        @{ Name = 'sync'; Limit = 120; Arguments = (Plain 'sync' 5 2) }
+        @{ Name = 'async'; Limit = 120; Arguments = (Plain 'async' 5 2) }
+        @{ Name = 'library'; Limit = 120; Arguments = (Library 5 2) }
+    }
+    'Main' {
+        @{ Name = 'open'; Limit = 300; Arguments = (Plain 'open' 30 5) }
+        @{ Name = 'sync'; Limit = 300; Arguments = (Plain 'sync' 30 5) }
+        @{ Name = 'async'; Limit = 300; Arguments = (Plain 'async' 30 5) }
+        @{ Name = 'library'; Limit = 300; Arguments = (Library 30 5) }
+        @{ Name = 'open-persistent'; Limit = 300; Arguments = (Plain 'open' 30 5 -Persistent) }
+        @{ Name = 'sync-persistent'; Limit = 300; Arguments = (Plain 'sync' 30 5 -Persistent) }
+        @{ Name = 'async-persistent'; Limit = 300; Arguments = (Plain 'async' 30 5 -Persistent) }
+        @{ Name = 'library-persistent'; Limit = 300; Arguments = (Library 30 5 -Persistent) }
+    }
+    'Long' {
+        @{ Name = 'library-100'; Limit = 600; Arguments = (Library 100 5) }
+        @{ Name = 'async-100'; Limit = 600; Arguments = (Plain 'async' 100 5) }
+    }
+}
+
+$usesCamera = $Series -ne 'NoCamera'
+if ($usesCamera -and -not $CameraPermission) {
+    "Series $Series turns on the camera `"$Camera`". Add -CameraPermission only after the Author agreed."
+    exit 2
+}
+# Programs that may hold the camera or confuse the count of leftover processes.
+$watched = 'lifecycle_check', 'capture_probe', 'camera_rate_check', 'webcam_viewer'
+$busy = @(Get-Process $watched -ErrorAction SilentlyContinue)
+if ($busy.Count -gt 0) { "Not started: $(($busy | ForEach-Object { "$($_.ProcessName) ($($_.Id))" }) -join ', ') already running."; exit 1 }
+
+$folder = Join-Path $OutputFolder "$(Get-Date -Format 'yyyy-MM-dd_HHmmss')_$Series"
+New-Item -ItemType Directory -Force $folder | Out-Null
+$summary = Join-Path $folder 'SERIES.txt'
+$programHash = (Get-FileHash $Program SHA256).Hash.ToLower()
+$what = if ($usesCamera) { 'camera "' + $Camera + '"' } else { 'no camera turned on' }
+@(
+    "Series $Series, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $what"
+    "Program: $Program"
+    "SHA-256: $programHash"
+    "Windows: $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version)"
+) | Tee-Object $summary
+
+$number = 0
+$good = $true
+foreach ($run in $runs) {
+    $number++
+    $file = Join-Path $folder ('{0:D2}_{1}.txt' -f $number, $run.Name)
+    $shown = ($run.Arguments | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join ' '
+    @("Run $number, $($run.Name), time limit $($run.Limit) s, started $(Get-Date -Format 'HH:mm:ss')", "> lifecycle_check $shown") | Tee-Object $file | Out-Null
+    "Run ${number}: $($run.Name) ..."
+
+    $start = New-Object Diagnostics.ProcessStartInfo $Program
+    foreach ($argument in $run.Arguments) { $start.ArgumentList.Add($argument) }
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $stopped = $false
+    $line = $process.StandardOutput.ReadLineAsync()
+    while ($true) {
+        if ($line.Wait(200)) {
+            if ($null -eq $line.Result) { break }
+            Add-Content $file $line.Result
+            $line = $process.StandardOutput.ReadLineAsync()
+        } elseif (-not $stopped -and $clock.Elapsed.TotalSeconds -gt $run.Limit) {
+            $process.Kill($true)
+            $stopped = $true
+        }
+    }
+    $ended = $process.WaitForExit(10000)
+    $code = if ($ended) { $process.ExitCode } else { 'none' }
+    Start-Sleep -Milliseconds 500
+    $left = @(Get-Process $watched -ErrorAction SilentlyContinue).Count
+    $verdict = (Get-Content $file | Where-Object { $_ -in 'OK', 'FAILED', 'UNCERTAIN' } | Select-Object -Last 1)
+    $result = "Run ${number} $($run.Name): verdict $verdict, exit code $code, $([int]$clock.Elapsed.TotalSeconds) s, ended by itself $(-not $stopped), processes left $left"
+    if ($stopped) { $result += ", STOPPED BY THE TIME LIMIT" }
+    Add-Content $file $result
+    $result | Tee-Object $summary -Append
+    if ($stopped -or -not $ended -or $code -ne 0 -or $left -ne 0) {
+        $good = $false
+        "The series stops here, so nothing is started after a problem." | Tee-Object $summary -Append
+        break
+    }
+}
+"Series result: $(if ($good) { 'OK' } else { 'FAILED' })" | Tee-Object $summary -Append
+"Written to $folder"
+if (-not $good) { exit 1 }

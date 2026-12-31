@@ -1,21 +1,26 @@
 // Repeats one part of a capture's life many times and counts the process's handles by type, its threads
 // and its private memory after every round. It finds out where handles go when a camera is started again
-// (test H2). Windows only. Not part of the SDK.
+// (test H2). Windows only. A diagnostic, not part of the SDK.
 //
 // Modes that turn no camera on:
 //   pattern       this library with its test pattern: start, frames, stop, confirmed cleanup
 //   com-mf        COM and Media Foundation started and shut down, nothing else
 //   list          plain Media Foundation lists the cameras (MFEnumDeviceSources)
 //   library-list  this library lists the cameras
-// Modes that turn a camera on, chosen by its exact name with --camera. Run them only with permission:
+// Modes that turn a camera on. Run them only with permission, and under the watchdog script
+// lifecycle_series.ps1, because a driver may block any call:
 //   open          plain Media Foundation creates the camera's source and shuts it down, reads nothing
 //   sync          plain Media Foundation reads frames with a synchronous Source Reader
-//   async         plain Media Foundation reads frames like this library: callback, same reader settings,
-//                 Flush and its confirmation, then Shutdown
+//   async         plain Media Foundation reads frames the way this library's owner thread does
 //   library       this library: start, frames, stop, confirmed cleanup, like capture_probe --repeat
 //
-// The plain modes use no code of this library, so they show whether a loss happens without it.
-// Pictures are never shown, saved or sent.
+// The plain modes use no code of this library, so they show whether a loss happens without it. The
+// camera is chosen by its exact name and the mode by --format, --width, --height and --fps.
+// Frame memory is locked and unlocked like the library does, but never read: pictures are never
+// inspected, shown, saved or sent.
+//
+// A round that fails ends the run, so a camera in an unknown state is not used again. If cleanup cannot
+// be confirmed, the objects that may still be in use are kept on purpose and never released.
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -36,11 +41,15 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <memory>
+#include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -52,11 +61,15 @@ using Microsoft::WRL::ComPtr;
 using namespace std::chrono_literals;
 
 constexpr auto kStream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+constexpr auto kAllStreams = static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS);
 constexpr auto kFrameLimit = 10s;
 constexpr auto kStopLimit = 10s;
 constexpr auto kListLimit = 30s;
 
 enum class Mode { pattern, com_mf, list, library_list, open, sync, async, library };
+
+// What a round left behind. `kept` means cleanup could not be confirmed and objects were kept on purpose.
+enum class Outcome { ok, failed, kept };
 
 struct Arguments {
     Mode mode{};
@@ -68,12 +81,24 @@ struct Arguments {
     bool persistent_mf{};
     bool assume_progressive{};
     std::wstring camera;
-    GUID format{MFVideoFormat_YUY2};
-    std::string format_name{"YUY2"};
+    // The camera mode for open, sync and async. All four are needed for them.
+    std::optional<GUID> subtype;
+    std::string subtype_name;
+    std::optional<int> width;
+    std::optional<int> height;
+    std::optional<int> fps;
 };
 
 bool uses_camera(Mode mode) {
     return mode == Mode::open || mode == Mode::sync || mode == Mode::async || mode == Mode::library;
+}
+
+bool plain_camera(Mode mode) {
+    return mode == Mode::open || mode == Mode::sync || mode == Mode::async;
+}
+
+bool through_library(Mode mode) {
+    return mode == Mode::pattern || mode == Mode::library || mode == Mode::library_list;
 }
 
 int usage() {
@@ -81,16 +106,18 @@ int usage() {
         "lifecycle_check --mode MODE [--cycles NUMBER] [--camera \"NAME\"] [options]\n"
         "Without a camera:  pattern, com-mf, list, library-list\n"
         "With the camera called exactly NAME:  open, sync, async, library\n"
+        "  open, sync and async also need the mode: --format YUY2|NV12|MJPG --width W --height H --fps F\n"
+        "  Use the mode this library chose, which capture_probe prints as \"Source:\".\n"
         "Options:\n"
         "  --cycles NUMBER        rounds, 1 to 1000, default 20\n"
         "  --frames NUMBER        frames per round, default 30\n"
         "  --settle MS            wait after each round before counting, default 500\n"
-        "  --persistent-mf        start COM and Media Foundation once for the whole run\n"
+        "  --persistent-mf        keep COM and Media Foundation started for the whole run\n"
         "  --from NUMBER          judge growth from this round to the last, default 5\n"
         "  --max-growth NUMBER    fail if handles grow by more than this from --from to the last round\n"
-        "  --format YUY2|NV12|MJPG  camera format for open, sync and async, default YUY2\n"
         "  --assume-progressive   for library mode, as capture_probe\n"
-        "Prints numbers only. Pictures are never shown, saved or sent.\n";
+        "Exit code 0 OK, 1 failed, 2 wrong options, 3 measurements uncertain.\n"
+        "Prints numbers only. Pictures are never inspected, shown, saved or sent.\n";
     return 2;
 }
 
@@ -99,6 +126,9 @@ std::string narrow(const std::wstring& text) {
         return {};
     }
     const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+    if (size <= 0) {
+        return {};
+    }
     std::string result(static_cast<std::size_t>(size), '\0');
     WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), size, nullptr, nullptr);
     return result;
@@ -121,23 +151,26 @@ std::optional<Arguments> read_arguments(int argc, wchar_t** argv) {
     bool have_mode{};
     for (int index = 1; index < argc; ++index) {
         const std::wstring option = argv[index];
-        const bool has_value = index + 1 < argc;
-        auto value = [&]() { return std::wstring(argv[++index]); };
         if (option == L"--persistent-mf") {
             result.persistent_mf = true;
-        } else if (option == L"--assume-progressive") {
+            continue;
+        }
+        if (option == L"--assume-progressive") {
             result.assume_progressive = true;
-        } else if (!has_value) {
+            continue;
+        }
+        if (index + 1 >= argc) {
             return std::nullopt;
-        } else if (option == L"--mode") {
-            const auto name = value();
+        }
+        const std::wstring value = argv[++index];
+        if (option == L"--mode") {
             const std::pair<const wchar_t*, Mode> modes[]{
                 {L"pattern", Mode::pattern}, {L"com-mf", Mode::com_mf}, {L"list", Mode::list},
                 {L"library-list", Mode::library_list}, {L"open", Mode::open}, {L"sync", Mode::sync},
                 {L"async", Mode::async}, {L"library", Mode::library}};
             have_mode = false;
             for (const auto& [text, mode] : modes) {
-                if (name == text) {
+                if (value == text) {
                     result.mode = mode;
                     have_mode = true;
                 }
@@ -146,48 +179,58 @@ std::optional<Arguments> read_arguments(int argc, wchar_t** argv) {
                 return std::nullopt;
             }
         } else if (option == L"--camera") {
-            result.camera = value();
+            result.camera = value;
         } else if (option == L"--format") {
-            const auto name = value();
-            if (name == L"YUY2") {
-                result.format = MFVideoFormat_YUY2;
-            } else if (name == L"NV12") {
-                result.format = MFVideoFormat_NV12;
-            } else if (name == L"MJPG") {
-                result.format = MFVideoFormat_MJPG;
+            if (value == L"YUY2") {
+                result.subtype = MFVideoFormat_YUY2;
+            } else if (value == L"NV12") {
+                result.subtype = MFVideoFormat_NV12;
+            } else if (value == L"MJPG") {
+                result.subtype = MFVideoFormat_MJPG;
             } else {
                 return std::nullopt;
             }
-            result.format_name = narrow(name);
+            result.subtype_name = narrow(value);
         } else {
-            const std::pair<const wchar_t*, std::pair<int, int>> ranges[]{
-                {L"--cycles", {1, 1000}}, {L"--frames", {1, 3000}}, {L"--settle", {0, 60000}},
-                {L"--from", {1, 1000}}, {L"--max-growth", {0, 100000}}};
-            std::optional<int> parsed;
+            struct Range {
+                const wchar_t* name;
+                int lowest;
+                int highest;
+                std::optional<int>* target;
+            };
+            std::optional<int> cycles;
+            std::optional<int> frames;
+            std::optional<int> settle;
+            std::optional<int> from;
+            const Range ranges[]{
+                {L"--cycles", 1, 1000, &cycles}, {L"--frames", 1, 3000, &frames}, {L"--settle", 0, 60000, &settle},
+                {L"--from", 1, 1000, &from}, {L"--max-growth", 0, 100000, &result.max_growth},
+                {L"--width", 1, 16384, &result.width}, {L"--height", 1, 16384, &result.height},
+                {L"--fps", 1, 1000, &result.fps}};
             bool known{};
-            for (const auto& [text, range] : ranges) {
-                if (option == text) {
+            for (const auto& range : ranges) {
+                if (option == range.name) {
                     known = true;
-                    parsed = number(value(), range.first, range.second);
+                    *range.target = number(value, range.lowest, range.highest);
+                    if (!*range.target) {
+                        return std::nullopt;
+                    }
                 }
             }
-            if (!known || !parsed) {
+            if (!known) {
                 return std::nullopt;
             }
-            if (option == L"--cycles") {
-                result.cycles = *parsed;
-            } else if (option == L"--frames") {
-                result.frames = *parsed;
-            } else if (option == L"--settle") {
-                result.settle_ms = *parsed;
-            } else if (option == L"--from") {
-                result.judge_from = *parsed;
-            } else {
-                result.max_growth = *parsed;
-            }
+            result.cycles = cycles.value_or(result.cycles);
+            result.frames = frames.value_or(result.frames);
+            result.settle_ms = settle.value_or(result.settle_ms);
+            result.judge_from = from.value_or(result.judge_from);
         }
     }
     if (!have_mode || uses_camera(result.mode) == result.camera.empty()) {
+        return std::nullopt;
+    }
+    const bool mode_given = result.subtype && result.width && result.height && result.fps;
+    if (plain_camera(result.mode) != mode_given) {
         return std::nullopt;
     }
     return result;
@@ -201,31 +244,74 @@ bool failed(const char* step, HRESULT code) {
     return true;
 }
 
-// ---- Plain Media Foundation ----
+// A reference that is never given back, for an object that may still be in use.
+void keep_forever(IUnknown* object) {
+    if (object != nullptr) {
+        object->AddRef();
+    }
+}
+
+// ---- COM and Media Foundation ----
+
+// Keeps COM and Media Foundation started on the thread that made it, and shuts down only what started.
+class Platform {
+public:
+    Platform() = default;
+    Platform(const Platform&) = delete;
+    Platform& operator=(const Platform&) = delete;
+    ~Platform() { static_cast<void>(finish()); }
+
+    bool start(bool media_foundation) {
+        com_ = !failed("CoInitializeEx", CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+        if (com_ && media_foundation) {
+            mf_ = !failed("MFStartup", MFStartup(MF_VERSION));
+            return mf_;
+        }
+        return com_;
+    }
+
+    // Leaves everything started, because something may still use it.
+    void abandon() noexcept { com_ = mf_ = false; }
+
+    // True if every shutdown that was needed succeeded.
+    bool finish() {
+        bool good = true;
+        if (mf_) {
+            good = !failed("MFShutdown", MFShutdown());
+            mf_ = false;
+        }
+        if (com_) {
+            CoUninitialize();
+            com_ = false;
+        }
+        return good;
+    }
+
+private:
+    bool com_{};
+    bool mf_{};
+};
 
 // Runs `work` on a new thread, as this library runs each capture on a new owner thread. Unless COM and
 // Media Foundation are kept started for the whole run, the thread starts and shuts them down itself.
-bool on_new_thread(bool start_platform, const std::function<bool()>& work) {
-    bool ok{};
+Outcome on_new_thread(bool start_media_foundation, const std::function<Outcome()>& work) {
+    Outcome outcome = Outcome::failed;
     std::thread([&]() {
-        if (failed("CoInitializeEx", CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
+        Platform platform;
+        if (!platform.start(start_media_foundation)) {
             return;
         }
-        HRESULT started = S_OK;
-        if (start_platform) {
-            started = MFStartup(MF_VERSION);
-            failed("MFStartup", started);
+        outcome = work();
+        if (outcome == Outcome::kept) {
+            platform.abandon();
+        } else if (!platform.finish()) {
+            outcome = Outcome::failed;
         }
-        if (SUCCEEDED(started)) {
-            ok = work();
-            if (start_platform && failed("MFShutdown", MFShutdown())) {
-                ok = false;
-            }
-        }
-        CoUninitialize();
     }).join();
-    return ok;
+    return outcome;
 }
+
+// ---- Plain Media Foundation ----
 
 struct Activations {
     IMFActivate** items{};
@@ -235,7 +321,9 @@ struct Activations {
     Activations& operator=(const Activations&) = delete;
     ~Activations() {
         for (UINT32 index = 0; index < count; ++index) {
-            items[index]->Release();
+            if (items[index] != nullptr) {
+                items[index]->Release();
+            }
         }
         CoTaskMemFree(items);
     }
@@ -275,7 +363,7 @@ std::optional<std::wstring> link_of(const std::wstring& name) {
         }
     }
     if (matches != 1 || !link || link->empty()) {
-        std::cout << (matches == 0 ? "No camera has exactly this name.\n" : "More than one camera has this name.\n");
+        std::cout << (matches > 1 ? "More than one camera has this name.\n" : "No camera has exactly this name.\n");
         return std::nullopt;
     }
     return link;
@@ -289,75 +377,248 @@ ComPtr<IMFMediaSource> open_source(const std::wstring& link) {
         failed("Preparing the source", attributes->SetGUID(
             MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID)) ||
         failed("Preparing the source", attributes->SetString(
-            MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, link.c_str())) ||
-        failed("MFCreateDeviceSource", MFCreateDeviceSource(attributes.Get(), &source))) {
+            MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, link.c_str()))) {
+        return {};
+    }
+    const HRESULT created = MFCreateDeviceSource(attributes.Get(), &source);
+    if (FAILED(created)) {
+        failed("MFCreateDeviceSource", created);
+        if (source) {
+            // A source returned with a failure must still be shut down, as the library does.
+            source->Shutdown();
+        }
         return {};
     }
     return source;
 }
 
-bool shut_down(ComPtr<IMFMediaSource>& source) {
+// Shuts the source down once. If that fails, the source is kept, as the library keeps it.
+Outcome finish_source(ComPtr<IMFMediaSource>& source, Outcome so_far) {
     const HRESULT result = source->Shutdown();
+    if (FAILED(result) && result != MF_E_SHUTDOWN) {
+        failed("IMFMediaSource::Shutdown", result);
+        std::cout << "The camera source is kept, because its shutdown was not confirmed.\n";
+        keep_forever(source.Get());
+        source.Reset();
+        return Outcome::kept;
+    }
     source.Reset();
-    return !failed("IMFMediaSource::Shutdown", result);
+    return so_far;
 }
 
-// Chooses the largest picture in the wanted format, then the highest rate.
-bool choose_type(IMFSourceReader* reader, const GUID& format) {
-    ComPtr<IMFMediaType> best;
-    UINT64 best_area{};
-    double best_rate{};
+std::string subtype_text(const GUID& subtype) {
+    if (subtype == MFVideoFormat_YUY2) {
+        return "YUY2";
+    }
+    if (subtype == MFVideoFormat_NV12) {
+        return "NV12";
+    }
+    if (subtype == MFVideoFormat_MJPG) {
+        return "MJPG";
+    }
+    if (subtype == MFVideoFormat_RGB32) {
+        return "RGB32";
+    }
+    std::ostringstream text;
+    text << "0x" << std::hex << subtype.Data1;
+    return text.str();
+}
+
+std::string scan_text(UINT32 mode) {
+    switch (mode) {
+    case MFVideoInterlace_Progressive: return "progressive";
+    case MFVideoInterlace_FieldInterleavedUpperFirst:
+    case MFVideoInterlace_FieldInterleavedLowerFirst:
+    case MFVideoInterlace_FieldSingleUpper:
+    case MFVideoInterlace_FieldSingleLower: return "interlaced";
+    case MFVideoInterlace_MixedInterlaceOrProgressive: return "mixed";
+    case MFVideoInterlace_Unknown: return "not stated";
+    default: return "other (" + std::to_string(mode) + ")";
+    }
+}
+
+std::string describe_type(IMFMediaType* type) {
+    GUID subtype{};
+    UINT32 width{};
+    UINT32 height{};
+    UINT32 numerator{};
+    UINT32 denominator{};
+    type->GetGUID(MF_MT_SUBTYPE, &subtype);
+    MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &width, &height);
+    MFGetAttributeRatio(type, MF_MT_FRAME_RATE, &numerator, &denominator);
+    const UINT32 scan = MFGetAttributeUINT32(type, MF_MT_INTERLACE_MODE, MFVideoInterlace_Unknown);
+    std::ostringstream text;
+    text << subtype_text(subtype) << ' ' << width << 'x' << height << ' ' << numerator << '/' << denominator
+         << " fps, " << scan_text(scan);
+    return text.str();
+}
+
+// Rounded as this library rounds a rate.
+std::optional<std::uint64_t> rounded_rate(UINT32 numerator, UINT32 denominator) {
+    if (numerator == 0 || denominator == 0) {
+        return std::nullopt;
+    }
+    return (2U * std::uint64_t{numerator} + denominator) / (2U * std::uint64_t{denominator});
+}
+
+// Sets exactly the wanted mode as this library sets a mode: SetNativeMediaType with the camera's own
+// type, then SetCurrentMediaType with only the output format. Returns what was negotiated, or nothing.
+std::optional<std::string> set_mode(IMFSourceReader* reader, const Arguments& arguments) {
+    ComPtr<IMFMediaType> chosen;
     for (DWORD index = 0;; ++index) {
         ComPtr<IMFMediaType> type;
-        if (FAILED(reader->GetNativeMediaType(kStream, index, &type))) {
+        const HRESULT listed = reader->GetNativeMediaType(kStream, index, &type);
+        if (listed == MF_E_NO_MORE_TYPES) {
             break;
+        }
+        if (failed("GetNativeMediaType", listed)) {
+            return std::nullopt;
         }
         GUID subtype{};
         UINT32 width{};
         UINT32 height{};
         UINT32 numerator{};
-        UINT32 denominator{1};
+        UINT32 denominator{};
         type->GetGUID(MF_MT_SUBTYPE, &subtype);
         MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &width, &height);
         MFGetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, &numerator, &denominator);
-        const UINT64 area = static_cast<UINT64>(width) * height;
-        const double rate = denominator == 0 ? 0.0 : static_cast<double>(numerator) / denominator;
-        if (subtype == format && (area > best_area || (area == best_area && rate > best_rate))) {
-            best = type;
-            best_area = area;
-            best_rate = rate;
+        if (subtype == *arguments.subtype && width == static_cast<UINT32>(*arguments.width) &&
+            height == static_cast<UINT32>(*arguments.height) &&
+            rounded_rate(numerator, denominator) == static_cast<std::uint64_t>(*arguments.fps)) {
+            chosen = type;
+            break;
         }
     }
-    if (!best) {
-        std::cout << "The camera does not offer this format.\n";
+    if (!chosen) {
+        std::cout << "The camera does not offer " << arguments.subtype_name << ' ' << *arguments.width << 'x'
+                  << *arguments.height << ' ' << *arguments.fps << " fps.\n";
+        return std::nullopt;
+    }
+    ComPtr<IMFSourceReaderEx> reader_ex;
+    ComPtr<IMFMediaType> requested;
+    ComPtr<IMFMediaType> actual;
+    DWORD changes{};
+    if (failed("Query IMFSourceReaderEx", reader->QueryInterface(IID_PPV_ARGS(reader_ex.GetAddressOf()))) ||
+        failed("SetNativeMediaType", reader_ex->SetNativeMediaType(kStream, chosen.Get(), &changes)) ||
+        failed("MFCreateMediaType", MFCreateMediaType(&requested)) ||
+        failed("Preparing the output", requested->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video)) ||
+        failed("Preparing the output", requested->SetGUID(MF_MT_SUBTYPE, *arguments.subtype)) ||
+        failed("SetCurrentMediaType", reader->SetCurrentMediaType(kStream, nullptr, requested.Get())) ||
+        failed("GetCurrentMediaType", reader->GetCurrentMediaType(kStream, &actual))) {
+        return std::nullopt;
+    }
+    return describe_type(actual.Get());
+}
+
+// The same reader settings as this library, with or without its asynchronous callback.
+ComPtr<IMFSourceReader> make_reader(IMFMediaSource* source, IMFSourceReaderCallback* callback) {
+    ComPtr<IMFAttributes> attributes;
+    ComPtr<IMFSourceReader> reader;
+    if (failed("Preparing the reader", MFCreateAttributes(&attributes, 4)) ||
+        (callback != nullptr &&
+         failed("Preparing the reader", attributes->SetUnknown(MF_SOURCE_READER_ASYNC_CALLBACK, callback))) ||
+        failed("Preparing the reader", attributes->SetUINT32(MF_SOURCE_READER_DISCONNECT_MEDIASOURCE_ON_SHUTDOWN, TRUE)) ||
+        failed("Preparing the reader", attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, FALSE)) ||
+        failed("Preparing the reader", attributes->SetUINT32(MF_READWRITE_DISABLE_CONVERTERS, TRUE)) ||
+        failed("MFCreateSourceReaderFromMediaSource",
+            MFCreateSourceReaderFromMediaSource(source, attributes.Get(), &reader)) ||
+        failed("Deselecting streams", reader->SetStreamSelection(kAllStreams, FALSE)) ||
+        failed("Selecting the video stream", reader->SetStreamSelection(kStream, TRUE))) {
+        return {};
+    }
+    return reader;
+}
+
+// Locks and unlocks the frame's memory as the library does before it converts a frame. Nothing is read.
+bool touch_frame(IMFSample* sample) {
+    ComPtr<IMFMediaBuffer> buffer;
+    if (FAILED(sample->ConvertToContiguousBuffer(&buffer)) || !buffer) {
         return false;
     }
-    return !failed("SetCurrentMediaType", reader->SetCurrentMediaType(kStream, nullptr, best.Get()));
+    BYTE* data{};
+    DWORD maximum{};
+    DWORD current{};
+    if (FAILED(buffer->Lock(&data, &maximum, &current))) {
+        return false;
+    }
+    return SUCCEEDED(buffer->Unlock());
 }
+
+// The negotiated mode of the first round, and whether a later round got another one.
+struct ModeRecord {
+    std::string first;
+    bool changed{};
+
+    void note(const std::string& mode, int round) {
+        if (first.empty()) {
+            first = mode;
+            std::cout << "Negotiated in round " << round << ": " << mode << '\n';
+        } else if (mode != first) {
+            changed = true;
+            std::cout << "Negotiated in round " << round << ": " << mode << " (DIFFERENT)\n";
+        }
+    }
+};
+
+Outcome cycle_open(const std::wstring& link) {
+    auto source = open_source(link);
+    return source ? finish_source(source, Outcome::ok) : Outcome::failed;
+}
+
+Outcome cycle_sync(const std::wstring& link, const Arguments& arguments, ModeRecord& record, int round) {
+    auto source = open_source(link);
+    if (!source) {
+        return Outcome::failed;
+    }
+    Outcome outcome = Outcome::failed;
+    {
+        auto reader = make_reader(source.Get(), nullptr);
+        const auto mode = reader ? set_mode(reader.Get(), arguments) : std::nullopt;
+        if (mode) {
+            record.note(*mode, round);
+            int frames{};
+            bool good = true;
+            const auto deadline = Clock::now() + kFrameLimit;
+            // A blocked ReadSample is stopped by the watchdog, not here.
+            while (good && frames < arguments.frames) {
+                DWORD flags{};
+                ComPtr<IMFSample> sample;
+                const HRESULT result = reader->ReadSample(kStream, 0, nullptr, &flags, nullptr, &sample);
+                good = !failed("ReadSample", result) &&
+                    (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM)) == 0 &&
+                    (!sample || touch_frame(sample.Get())) && Clock::now() < deadline;
+                frames += sample ? 1 : 0;
+            }
+            if (!good) {
+                std::cout << "Frames: " << frames << " of " << arguments.frames << '\n';
+            }
+            outcome = good ? Outcome::ok : Outcome::failed;
+        }
+    }
+    return finish_source(source, outcome);
+}
+
+// Shared by the asynchronous callback and the thread that waits for it. It outlives the callback.
+struct AsyncState {
+    std::mutex gate;
+    std::condition_variable changed;
+    bool read_done{};
+    bool read_failed{};
+    int frames{};
+    bool flushed{};
+    int running{};  // Callbacks that are running now
+    bool final_release{};
+};
 
 std::atomic<long> g_callbacks_alive{};
 
-class ReaderCallback final : public IMFSourceReaderCallback {
+// Only records what happens. Unlike the reader thread, it never touches the reader.
+class OwnerCallback final : public IMFSourceReaderCallback {
 public:
-    explicit ReaderCallback(int wanted)
-        : wanted_(wanted),
-          frames_done_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
-          flushed_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
-        ++g_callbacks_alive;
-    }
-    ~ReaderCallback() {
-        CloseHandle(frames_done_);
-        CloseHandle(flushed_);
-        --g_callbacks_alive;
-    }
-    ReaderCallback(const ReaderCallback&) = delete;
-    ReaderCallback& operator=(const ReaderCallback&) = delete;
-
-    // Borrowed, not owned, so there is no reference cycle. Set before the first read.
-    void use_reader(IMFSourceReader* reader) { reader_ = reader; }
-    bool wait_for_frames() const { return WaitForSingleObject(frames_done_, ms(kFrameLimit)) == WAIT_OBJECT_0 && !failed_; }
-    bool wait_for_flush() const { return WaitForSingleObject(flushed_, ms(kStopLimit)) == WAIT_OBJECT_0; }
-    int frames() const { return frames_.load(); }
+    explicit OwnerCallback(std::shared_ptr<AsyncState> state) : state_(std::move(state)) { ++g_callbacks_alive; }
+    ~OwnerCallback() { --g_callbacks_alive; }
+    OwnerCallback(const OwnerCallback&) = delete;
+    OwnerCallback& operator=(const OwnerCallback&) = delete;
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override {
         if (object == nullptr) {
@@ -375,124 +636,119 @@ public:
     ULONG STDMETHODCALLTYPE Release() override {
         const long left = --references_;
         if (left == 0) {
+            // Signal only after the object is gone, as the library does.
+            const auto state = state_;
             delete this;
+            {
+                std::lock_guard lock(state->gate);
+                state->final_release = true;
+            }
+            state->changed.notify_all();
         }
         return static_cast<ULONG>(left);
     }
     HRESULT STDMETHODCALLTYPE OnReadSample(HRESULT status, DWORD, DWORD flags, LONGLONG, IMFSample* sample) override {
-        if (FAILED(status) || (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM)) != 0) {
-            failed_ = true;
-            SetEvent(frames_done_);
-            return S_OK;
+        {
+            std::lock_guard lock(state_->gate);
+            ++state_->running;
         }
-        if (sample != nullptr && ++frames_ >= wanted_) {
-            SetEvent(frames_done_);
-            return S_OK;
+        const bool good = SUCCEEDED(status) && (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM)) == 0;
+        const bool touched = !good || sample == nullptr || touch_frame(sample);
+        {
+            std::lock_guard lock(state_->gate);
+            --state_->running;
+            state_->read_done = true;
+            state_->read_failed = state_->read_failed || !good || !touched;
+            state_->frames += good && sample != nullptr ? 1 : 0;
         }
-        if (FAILED(reader_->ReadSample(kStream, 0, nullptr, nullptr, nullptr, nullptr))) {
-            failed_ = true;
-            SetEvent(frames_done_);
-        }
+        state_->changed.notify_all();
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnFlush(DWORD) override {
-        SetEvent(flushed_);
+        {
+            std::lock_guard lock(state_->gate);
+            state_->flushed = true;
+        }
+        state_->changed.notify_all();
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnEvent(DWORD, IMFMediaEvent*) override { return S_OK; }
 
 private:
-    static DWORD ms(Clock::duration time) {
-        return static_cast<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(time).count());
-    }
     std::atomic<long> references_{1};
-    const int wanted_;
-    std::atomic<int> frames_{};
-    std::atomic<bool> failed_{};
-    IMFSourceReader* reader_{};
-    HANDLE frames_done_;
-    HANDLE flushed_;
+    const std::shared_ptr<AsyncState> state_;
 };
 
-// The same reader settings as this library, with or without its asynchronous callback.
-ComPtr<IMFSourceReader> make_reader(IMFMediaSource* source, IMFSourceReaderCallback* callback) {
-    ComPtr<IMFAttributes> attributes;
-    ComPtr<IMFSourceReader> reader;
-    if (failed("Preparing the reader", MFCreateAttributes(&attributes, 4)) ||
-        (callback != nullptr &&
-         failed("Preparing the reader", attributes->SetUnknown(MF_SOURCE_READER_ASYNC_CALLBACK, callback))) ||
-        failed("Preparing the reader", attributes->SetUINT32(MF_SOURCE_READER_DISCONNECT_MEDIASOURCE_ON_SHUTDOWN, TRUE)) ||
-        failed("Preparing the reader", attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, FALSE)) ||
-        failed("Preparing the reader", attributes->SetUINT32(MF_READWRITE_DISABLE_CONVERTERS, TRUE)) ||
-        failed("MFCreateSourceReaderFromMediaSource",
-            MFCreateSourceReaderFromMediaSource(source, attributes.Get(), &reader)) ||
-        failed("Deselecting streams", reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS), FALSE)) ||
-        failed("Selecting the video stream", reader->SetStreamSelection(kStream, TRUE))) {
-        return {};
-    }
-    return reader;
-}
-
-bool cycle_open(const std::wstring& link) {
-    auto source = open_source(link);
-    return source && shut_down(source);
-}
-
-bool cycle_sync(const std::wstring& link, const Arguments& arguments) {
+// As the library's owner thread: this thread issues every read and waits for it, so at most one read is
+// outstanding. Stopping: Flush, wait for OnFlush and for running callbacks, release the reader and the
+// callback, wait until the callback is gone, then shut the source down. A step that cannot be confirmed
+// keeps what may still be in use, and the round reports `kept`.
+Outcome cycle_async(const std::wstring& link, const Arguments& arguments, ModeRecord& record, int round) {
     auto source = open_source(link);
     if (!source) {
-        return false;
+        return Outcome::failed;
     }
-    bool ok{};
-    {
-        auto reader = make_reader(source.Get(), nullptr);
-        if (reader && choose_type(reader.Get(), arguments.format)) {
+    auto state = std::make_shared<AsyncState>();
+    ComPtr<OwnerCallback> callback;
+    callback.Attach(new OwnerCallback(state));
+    auto reader = make_reader(source.Get(), callback.Get());
+    Outcome outcome = Outcome::failed;
+    if (reader) {
+        const auto mode = set_mode(reader.Get(), arguments);
+        if (mode) {
+            record.note(*mode, round);
+            bool good = true;
             int frames{};
-            const auto deadline = Clock::now() + kFrameLimit;
-            ok = true;
-            while (ok && frames < arguments.frames) {
-                DWORD flags{};
-                ComPtr<IMFSample> sample;
-                const HRESULT result = reader->ReadSample(kStream, 0, nullptr, &flags, nullptr, &sample);
-                ok = !failed("ReadSample", result) &&
-                    (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM)) == 0 && Clock::now() < deadline;
-                frames += sample ? 1 : 0;
+            while (good && frames < arguments.frames) {
+                {
+                    std::lock_guard lock(state->gate);
+                    state->read_done = false;
+                }
+                if (failed("ReadSample", reader->ReadSample(kStream, 0, nullptr, nullptr, nullptr, nullptr))) {
+                    good = false;  // Nothing is outstanding
+                    break;
+                }
+                std::unique_lock lock(state->gate);
+                if (!state->changed.wait_for(lock, kFrameLimit, [&state]() { return state->read_done; })) {
+                    std::cout << "No frame within " << kFrameLimit.count() << " s.\n";
+                    good = false;  // The read is still outstanding; the flush below ends it
+                    break;
+                }
+                good = !state->read_failed;
+                frames = state->frames;
             }
-            if (!ok) {
+            if (!good) {
                 std::cout << "Frames: " << frames << " of " << arguments.frames << '\n';
             }
+            outcome = good ? Outcome::ok : Outcome::failed;
+        }
+        const HRESULT flush = reader->Flush(kAllStreams);
+        bool confirmed{};
+        if (!failed("Flush", flush)) {
+            std::unique_lock lock(state->gate);
+            confirmed = state->changed.wait_for(
+                lock, kStopLimit, [&state]() { return state->flushed && state->running == 0; });
+        }
+        if (!confirmed) {
+            std::cout << "The flush was not confirmed, so the reader, its callback and the camera source are kept.\n";
+            keep_forever(reader.Get());
+            keep_forever(callback.Get());
+            keep_forever(source.Get());
+            return Outcome::kept;
         }
     }
-    return shut_down(source) && ok;
-}
-
-bool cycle_async(const std::wstring& link, const Arguments& arguments) {
-    auto source = open_source(link);
-    if (!source) {
-        return false;
-    }
-    bool ok{};
+    reader.Reset();
+    callback.Reset();
     {
-        ComPtr<ReaderCallback> callback;
-        callback.Attach(new ReaderCallback(arguments.frames));
-        auto reader = make_reader(source.Get(), callback.Get());
-        if (reader && choose_type(reader.Get(), arguments.format)) {
-            callback->use_reader(reader.Get());
-            if (!failed("ReadSample", reader->ReadSample(kStream, 0, nullptr, nullptr, nullptr, nullptr))) {
-                ok = callback->wait_for_frames();
-                if (!ok) {
-                    std::cout << "Frames: " << callback->frames() << " of " << arguments.frames << '\n';
-                }
-            }
-            // As this library stops: Flush, wait for its confirmation, then let go of the reader.
-            if (failed("Flush", reader->Flush(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS))) ||
-                !callback->wait_for_flush()) {
-                std::cout << "The flush was not confirmed.\n";
-                ok = false;
-            }
+        std::unique_lock lock(state->gate);
+        if (!state->changed.wait_for(lock, kStopLimit, [&state]() { return state->final_release; })) {
+            lock.unlock();
+            std::cout << "Media Foundation kept the callback, so the camera source is kept.\n";
+            keep_forever(source.Get());
+            return Outcome::kept;
         }
     }
-    return shut_down(source) && ok;
+    return finish_source(source, outcome);
 }
 
 // ---- This library ----
@@ -569,12 +825,13 @@ bool library_prepare(Library& library, const Arguments& arguments) {
         }
     }
     if (matches != 1) {
-        std::cout << (matches == 0 ? "No device fits.\n" : "More than one camera has this name.\n");
+        std::cout << (matches > 1 ? "More than one camera has this name.\n" : "No device fits.\n");
         return false;
     }
     return true;
 }
 
+// Returns false if the library did not confirm its cleanup in time; then nothing more is started.
 bool library_wait_until_stopped(wc_capture* capture) {
     wc_error error;
     wc_init_error(&error);
@@ -589,26 +846,50 @@ bool library_wait_until_stopped(wc_capture* capture) {
             return true;
         }
         if (Clock::now() > deadline) {
-            std::cout << "Stopping took too long.\n";
+            std::cout << "The library did not confirm its cleanup within " << kStopLimit.count() << " s. "
+                      << status.error.message << '\n';
             return false;
         }
         std::this_thread::sleep_for(1ms);
     }
 }
 
-bool library_cycle(Library& library, const Arguments& arguments) {
+const char* format_name(std::uint32_t format) {
+    switch (format) {
+    case WC_CAMERA_FORMAT_RGB32: return "RGB32";
+    case WC_CAMERA_FORMAT_YUY2: return "YUY2";
+    case WC_CAMERA_FORMAT_NV12: return "NV12";
+    case WC_CAMERA_FORMAT_MJPEG: return "MJPG";
+    case WC_CAMERA_FORMAT_NONE: return "none";
+    default: return "other";
+    }
+}
+
+std::string library_mode(const wc_format& format) {
+    std::ostringstream text;
+    if (format.kind == WC_DEVICE_TEST_PATTERN) {
+        text << "test pattern ";
+    } else {
+        text << format_name(format.camera_format) << " (delivered " << format_name(format.delivered_format) << ") ";
+    }
+    text << format.width << 'x' << format.height << ' ' << format.rate_numerator << '/' << format.rate_denominator
+         << " fps, " << (format.progressive_assumed != 0 ? "progressive assumed" : "progressive not assumed");
+    return text.str();
+}
+
+Outcome library_cycle(Library& library, const Arguments& arguments, ModeRecord& record, int round) {
     wc_error error;
     wc_init_error(&error);
     wc_options options;
     wc_init_options(&options);
     options.assume_progressive = arguments.assume_progressive ? 1U : 0U;
     if (library_failed("Starting", wc_start(library.capture, &library.device.selection, &options, nullptr, &error), error)) {
-        return false;
+        return Outcome::failed;
     }
     int frames{};
-    bool ok = true;
+    bool good = true;
     const auto deadline = Clock::now() + kFrameLimit;
-    while (ok && frames < arguments.frames) {
+    while (good && frames < arguments.frames) {
         wc_frame* frame{};
         const auto taken = wc_take_latest(library.capture, &frame, &error);
         if (taken == WC_OK) {
@@ -621,14 +902,27 @@ bool library_cycle(Library& library, const Arguments& arguments) {
         if (taken != WC_NO_NEW_FRAME || wc_get_status(library.capture, &status, &error) != WC_OK ||
             status.state == WC_STATE_ERROR || Clock::now() > deadline) {
             std::cout << "Frames: " << frames << " of " << arguments.frames << ". " << status.error.message << '\n';
-            ok = false;
+            good = false;
         }
         std::this_thread::sleep_for(2ms);
     }
-    if (library_failed("Stopping", wc_stop(library.capture, &error), error)) {
-        return false;
+    if (good) {
+        wc_status status;
+        wc_init_status(&status);
+        if (wc_get_status(library.capture, &status, &error) == WC_OK && status.has_format != 0) {
+            record.note(library_mode(status.format), round);
+        } else {
+            std::cout << "The library did not report its format.\n";
+            good = false;
+        }
     }
-    return library_wait_until_stopped(library.capture) && ok;
+    if (library_failed("Stopping", wc_stop(library.capture, &error), error)) {
+        return Outcome::kept;
+    }
+    if (!library_wait_until_stopped(library.capture)) {
+        return Outcome::kept;
+    }
+    return good ? Outcome::ok : Outcome::failed;
 }
 
 bool library_close(Library& library) {
@@ -652,8 +946,13 @@ bool library_close(Library& library) {
 
 // ---- Report ----
 
-double megabytes(std::uint64_t bytes) {
-    return static_cast<double>(bytes) / (1024.0 * 1024.0);
+std::string megabytes(const std::optional<std::uint64_t>& bytes) {
+    if (!bytes) {
+        return "?";
+    }
+    std::ostringstream text;
+    text << std::fixed << std::setprecision(2) << static_cast<double>(*bytes) / (1024.0 * 1024.0);
+    return text.str();
 }
 
 const char* mode_name(Mode mode) {
@@ -670,88 +969,108 @@ const char* mode_name(Mode mode) {
     return "?";
 }
 
-int run(const Arguments& arguments) {
-    const bool through_library =
-        arguments.mode == Mode::pattern || arguments.mode == Mode::library || arguments.mode == Mode::library_list;
-    std::cout << "Mode " << mode_name(arguments.mode) << ", " << arguments.cycles << " rounds, "
-              << (through_library
-                      ? (arguments.persistent_mf ? "the library starts COM and Media Foundation itself, and this "
-                                                   "program also keeps them started for the whole run"
-                                                 : "the library starts COM and Media Foundation itself")
-                      : (arguments.persistent_mf ? "COM and Media Foundation started once for the whole run"
-                                                 : "COM and Media Foundation started for each round"))
-              << ", " << arguments.settle_ms << " ms settling";
-    if (uses_camera(arguments.mode)) {
-        std::cout << ", camera \"" << narrow(arguments.camera) << '"';
-        if (arguments.mode != Mode::library) {
-            std::cout << ", " << arguments.format_name;
-        }
+std::string signed_change(const std::optional<std::uint32_t>& from, const std::optional<std::uint32_t>& to) {
+    if (!from || !to) {
+        return "?";
     }
-    std::cout << '\n';
+    const auto change = static_cast<long long>(*to) - static_cast<long long>(*from);
+    return (change >= 0 ? "+" : "") + std::to_string(change);
+}
 
+void print_settings(const Arguments& arguments, int argc, wchar_t** argv) {
+    std::cout << "Command:";
+    for (int index = 0; index < argc; ++index) {
+        std::cout << " \"" << narrow(argv[index]) << '"';
+    }
+    std::cout << "\nMode " << mode_name(arguments.mode) << ", " << arguments.cycles << " rounds, "
+              << arguments.frames << " frames each, " << arguments.settle_ms << " ms settling, judged from round "
+              << arguments.judge_from << '\n';
+    if (through_library(arguments.mode)) {
+        std::cout << "The library starts COM and Media Foundation itself"
+                  << (arguments.persistent_mf ? "; this program also keeps them started for the whole run\n" : "\n");
+    } else {
+        std::cout << (arguments.persistent_mf ? "COM and Media Foundation started once for the whole run\n"
+                                              : "COM and Media Foundation started for each round\n");
+    }
+    if (uses_camera(arguments.mode)) {
+        std::cout << "Camera \"" << narrow(arguments.camera) << '"';
+        if (plain_camera(arguments.mode)) {
+            std::cout << ", wanted " << arguments.subtype_name << ' ' << *arguments.width << 'x' << *arguments.height
+                      << ' ' << *arguments.fps << " fps";
+        } else {
+            std::cout << (arguments.assume_progressive ? ", progressive assumed" : "");
+        }
+        std::cout << '\n';
+    }
+}
+
+int run(const Arguments& arguments, int argc, wchar_t** argv) {
+    print_settings(arguments, argc, argv);
     const auto before = take_handle_census();
-    std::cout << "Before: " << before.handles << " handles, " << before.threads << " threads, "
-              << std::fixed << std::setprecision(2) << megabytes(before.private_bytes) << " MB private\n";
+    std::cout << "Before: " << count_text(before.handles) << " handles, " << count_text(before.threads)
+              << " threads, " << megabytes(before.private_bytes) << " MB private\n";
 
     // Kept started by this thread for the whole run, if wanted. Rounds still run on their own threads.
-    bool platform_held{};
-    if (arguments.persistent_mf) {
-        platform_held = !failed("CoInitializeEx", CoInitializeEx(nullptr, COINIT_MULTITHREADED));
-        if (!platform_held || failed("MFStartup", MFStartup(MF_VERSION))) {
-            return 1;
-        }
+    Platform held;
+    if (arguments.persistent_mf && !held.start(true)) {
+        std::cout << "FAILED\n";
+        return 1;
     }
-    const bool per_round = !arguments.persistent_mf;
 
     // Everything that happens once is done before the rounds, so the rounds show only what repeats.
     std::wstring link;
     Library library;
-    const bool raw_camera = arguments.mode == Mode::open || arguments.mode == Mode::sync || arguments.mode == Mode::async;
     bool prepared = true;
-    if (raw_camera) {
+    if (plain_camera(arguments.mode)) {
         prepared = on_new_thread(true, [&]() {
             const auto found = link_of(arguments.camera);
-            if (found) {
-                link = *found;
-            }
-            return found.has_value();
-        });
-    } else if (arguments.mode == Mode::pattern || arguments.mode == Mode::library || arguments.mode == Mode::library_list) {
+            link = found.value_or(L"");
+            return found ? Outcome::ok : Outcome::failed;
+        }) == Outcome::ok;
+    } else if (through_library(arguments.mode)) {
         prepared = library_prepare(library, arguments);
     }
     if (!prepared) {
         library_close(library);
+        held.finish();
+        std::cout << "FAILED\n";
         return 1;
     }
     const auto after_setup = take_handle_census();
-    std::cout << "After setup: " << after_setup.handles << " handles, " << after_setup.threads << " threads\n";
+    std::cout << "After setup: " << count_text(after_setup.handles) << " handles, "
+              << count_text(after_setup.threads) << " threads\n";
 
+    const bool per_round = !arguments.persistent_mf;
+    ModeRecord record;
     std::vector<HandleCensus> rounds;
-    bool all_ok = true;
+    Outcome worst = Outcome::ok;
     for (int round = 1; round <= arguments.cycles; ++round) {
-        bool ok{};
+        Outcome outcome = Outcome::failed;
         switch (arguments.mode) {
         case Mode::com_mf:
-            ok = on_new_thread(per_round, []() { return true; });
+            outcome = on_new_thread(per_round, []() { return Outcome::ok; });
             break;
         case Mode::list:
-            ok = on_new_thread(per_round, []() { Activations found; return list_cameras(found); });
+            outcome = on_new_thread(per_round, []() {
+                Activations found;
+                return list_cameras(found) ? Outcome::ok : Outcome::failed;
+            });
             break;
         case Mode::open:
-            ok = on_new_thread(per_round, [&]() { return cycle_open(link); });
+            outcome = on_new_thread(per_round, [&]() { return cycle_open(link); });
             break;
         case Mode::sync:
-            ok = on_new_thread(per_round, [&]() { return cycle_sync(link, arguments); });
+            outcome = on_new_thread(per_round, [&]() { return cycle_sync(link, arguments, record, round); });
             break;
         case Mode::async:
-            ok = on_new_thread(per_round, [&]() { return cycle_async(link, arguments); });
+            outcome = on_new_thread(per_round, [&]() { return cycle_async(link, arguments, record, round); });
             break;
         case Mode::library_list:
-            ok = library_list(library.capture, true, nullptr);
+            outcome = library_list(library.capture, true, nullptr) ? Outcome::ok : Outcome::failed;
             break;
         case Mode::pattern:
         case Mode::library:
-            ok = library_cycle(library, arguments);
+            outcome = library_cycle(library, arguments, record, round);
             break;
         }
         const auto right_after = take_handle_census();
@@ -759,58 +1078,93 @@ int run(const Arguments& arguments) {
         rounds.push_back(take_handle_census());
         const auto& now = rounds.back();
         const auto& previous = rounds.size() > 1 ? rounds[rounds.size() - 2] : after_setup;
-        const auto change = static_cast<long long>(now.handles) - static_cast<long long>(previous.handles);
-        std::cout << "Round " << round << (ok ? "" : " FAILED") << ": " << right_after.handles << " handles at once, "
-                  << now.handles << " after settling (" << (change >= 0 ? "+" : "") << change << "), "
-                  << now.threads << " threads, " << megabytes(now.private_bytes) << " MB private";
+        std::cout << "Round " << round
+                  << (outcome == Outcome::ok ? "" : outcome == Outcome::failed ? " FAILED" : " CLEANUP NOT CONFIRMED")
+                  << ": " << count_text(right_after.handles) << " handles at once, " << count_text(now.handles)
+                  << " after settling (" << signed_change(previous.handles, now.handles) << "), "
+                  << count_text(now.threads) << " threads, " << megabytes(now.private_bytes) << " MB private";
         if (arguments.mode == Mode::async) {
             std::cout << ", callbacks alive " << g_callbacks_alive.load();
         }
         std::cout << "\n  changed: " << describe_type_changes(previous, now) << '\n';
-        all_ok = all_ok && ok;
+        if (outcome != Outcome::ok) {
+            worst = outcome == Outcome::kept || worst == Outcome::kept ? Outcome::kept : Outcome::failed;
+            std::cout << "No more rounds, so nothing is started again after a problem.\n";
+            break;
+        }
     }
 
+    // Something may still use COM and Media Foundation after an unconfirmed cleanup, so they stay started.
     const bool closed = library.capture == nullptr || library_close(library);
-    if (platform_held) {
-        failed("MFShutdown", MFShutdown());
-        CoUninitialize();
+    bool platform_closed = true;
+    if (worst == Outcome::kept) {
+        held.abandon();
+    } else {
+        platform_closed = held.finish();
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(arguments.settle_ms));
     const auto at_end = take_handle_census();
 
-    const int from = std::min(arguments.judge_from, arguments.cycles);
+    const int completed = static_cast<int>(rounds.size());
+    const int from = std::min(arguments.judge_from, completed);
     const auto& judged = rounds[static_cast<std::size_t>(from - 1)];
     const auto& last = rounds.back();
-    const auto growth = static_cast<long long>(last.handles) - static_cast<long long>(judged.handles);
-    std::cout << "\nRound " << from << " to " << arguments.cycles << ": " << (growth >= 0 ? "+" : "") << growth
+    std::optional<long long> growth;
+    if (judged.handles && last.handles) {
+        growth = static_cast<long long>(*last.handles) - static_cast<long long>(*judged.handles);
+    }
+    std::cout << "\nRounds completed: " << completed << " of " << arguments.cycles << '\n';
+    std::cout << "Round " << from << " to " << completed << ": " << signed_change(judged.handles, last.handles)
               << " handles";
-    if (arguments.cycles > from) {
-        std::cout << ", " << std::setprecision(2) << static_cast<double>(growth) / (arguments.cycles - from)
-                  << " per round";
+    if (growth && completed > from) {
+        std::cout << ", " << std::fixed << std::setprecision(2)
+                  << static_cast<double>(*growth) / (completed - from) << " per round";
     }
-    std::cout << ", " << std::showpos << megabytes(last.private_bytes) - megabytes(judged.private_bytes)
-              << std::noshowpos << " MB private\n";
-    std::cout << "After closing everything: " << at_end.handles << " handles, " << at_end.threads << " threads\n";
-    if (!last.types_complete) {
-        std::cout << "Some handles closed while they were counted, so the type list may be a little off.\n";
+    std::cout << ", private memory " << megabytes(judged.private_bytes) << " -> " << megabytes(last.private_bytes)
+              << " MB\n";
+    if (arguments.mode == Mode::async) {
+        std::cout << "Callbacks alive at the end: " << g_callbacks_alive.load() << '\n';
     }
+    if (record.changed) {
+        std::cout << "The negotiated mode changed between rounds.\n";
+    }
+    std::cout << "After closing everything: " << count_text(at_end.handles) << " handles, "
+              << count_text(at_end.threads) << " threads\n";
 
     const std::string judged_title = "Round " + std::to_string(from);
     const char* titles[]{"Before", "Setup", "Round 1", judged_title.c_str(), "Last round", "Closed"};
     const HandleCensus columns[]{before, after_setup, rounds.front(), judged, last, at_end};
     std::cout << "\nChange = last round minus round " << from << '\n';
     print_handle_types(titles, columns, 5, 3);
-    std::cout << '\n';
+    std::cout << "\nChange = after closing minus before\n";
     print_handle_types(titles, columns, 6, 0);
-    std::cout << "(Change in this table = after closing minus before)\n";
 
-    const bool within = !arguments.max_growth || growth <= *arguments.max_growth;
+    bool certain = true;
+    for (const auto* census : {&before, &after_setup, &judged, &last}) {
+        if (!census->types_certain) {
+            certain = false;
+            std::cout << "Uncertain measurement: " << census->problem << '\n';
+        }
+    }
+    const bool within = !arguments.max_growth || (growth && *growth <= *arguments.max_growth);
     if (!within) {
         std::cout << "Handles grew by more than " << *arguments.max_growth << ".\n";
     }
-    const bool good = all_ok && closed && within;
-    std::cout << (good ? "OK" : "FAILED") << '\n';
-    return good ? 0 : 1;
+    if (!platform_closed) {
+        std::cout << "Shutting down Media Foundation failed.\n";
+    }
+    const bool good = worst == Outcome::ok && completed == arguments.cycles && closed && platform_closed &&
+        within && !record.changed;
+    if (!good) {
+        std::cout << "FAILED\n";
+        return 1;
+    }
+    if (!certain) {
+        std::cout << "UNCERTAIN\n";
+        return 3;
+    }
+    std::cout << "OK\n";
+    return 0;
 }
 
 } // namespace
@@ -821,9 +1175,9 @@ int wmain(int argc, wchar_t** argv) {
         return usage();
     }
     try {
-        return run(*arguments);
+        return run(*arguments, argc, argv);
     } catch (const std::exception& problem) {
-        std::cout << "Stopped: " << problem.what() << '\n';
+        std::cout << "Stopped: " << problem.what() << "\nFAILED\n";
         return 1;
     }
 }
