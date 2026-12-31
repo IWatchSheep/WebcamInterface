@@ -18,6 +18,10 @@ A library that reads live webcam video on Windows, and on Linux as an experiment
 - Pictures are kept in memory only. The library never saves or sends them.
 - It does not use the microphone.
 
+## Download
+
+Once a version is published, its ready-made Windows files are on the [Releases page](https://github.com/IWatchSheep/WebcamInterface/releases): the viewer to try your camera, and the SDK for your own programs. They are not signed, so Windows may warn you. For Linux there is only the source code.
+
 ## Build it
 
 Windows 11 is the main system. Windows 10 (Pro 22H2) was tested on one PC. Linux is experimental until it has been tested on a real PC with a real camera.

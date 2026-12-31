@@ -2,7 +2,9 @@
 
 State: 2026-12-31. Covers version 1.0.0 for Windows. H1 to H13 are the hardware tests in the [project plan](../PROJECT_PLAN.md), with results in [HARDWARE_TESTS.md](HARDWARE_TESTS.md). Each camera test needs the Author's permission.
 
-**Decided by the Author on 2026-12-31:** Windows 11 is the main system. Windows 10 is described as tested on one PC. Linux stays experimental. A faster webcam is optional, for later development, and not needed for the Windows 11 release tests. No further performance changes are made before the release. All limits stay.
+**Decided by the Author on 2026-12-31:** Windows 11 is the main system. Windows 10 is described as tested on one PC. Linux stays experimental. A faster webcam is optional, for later development, and not needed for the Windows 11 release tests. No further library or performance changes are made before the release. All limits stay.
+
+**Release candidate 1 is approved** by ChatGPT, and the Author keeps its exact files. **H12 stays open** until it can be done on a physical PC without Visual Studio. If there is none, a prerelease is possible that names H12 as untested. The Linux source stays in the project, but the Linux SDK is not part of the Windows release. How to publish is in [RELEASING.md](RELEASING.md).
 
 ## 1. Library defects
 
@@ -43,7 +45,7 @@ Run on 2026-12-31, see [HARDWARE_TESTS.md](HARDWARE_TESTS.md#final-tests-on-wind
 | [x] | **H8, H9, H11** with the new viewer package | Passed, by hand |
 | [x] | **H10**, colours and movement | Passed, by eye |
 | [x] | **H13**, `console_example` with the test pattern and `frame_example` with a physical webcam | Passed. The wording was clarified with the Author's explicit approval |
-| [ ] | **H12**, on a PC without Visual Studio | Both present PCs have it, so another physical PC is needed. No virtual machine or Windows Sandbox |
+| [ ] | **H12**, on a PC without Visual Studio | **Untested.** Both present PCs have it, so another physical PC is needed. No virtual machine or Windows Sandbox. See [RELEASING.md](RELEASING.md#test-h12) |
 
 **Windows 10: a short regression only,** because the same library was already measured there. Run on 2026-12-31 with the unchanged test kit `77c957bd...`, see [HARDWARE_TESTS.md](HARDWARE_TESTS.md#short-regression-on-windows-10). ChatGPT confirmed the results.
 
@@ -66,5 +68,22 @@ Run on 2026-12-31, see [HARDWARE_TESTS.md](HARDWARE_TESTS.md#final-tests-on-wind
 - [x] Development preview of the SDK for the Author's own projects, made from a committed state.
 - [x] Run all automatic tests on the final code, and the old 1.0 program with the final DLL. Done on 2026-12-31 at `593a1bb`; only documents changed after it. Windows Release 179 of 179, Debug 177 and 2 skipped as documented, portable 18 of 18, AddressSanitizer 160 of 161 with the documented exception. Linux was not repeated, because its code has not changed since `e69734b`.
 - [x] Windows release candidate 1 in `out/release_candidate_1`: SDK (`7880ef28...`), viewer (`30dce492...`), Qt source (`cd837bb9...`), and the test kit (`77c957bd...`) for H12. These are the very files of the hardware tests, not built again. A fresh build of `593a1bb` has the same machine code.
-- [ ] Offer the Qt source archive beside the viewer ZIP, in the same release.
-- [ ] Push, merge, tag and publish, each only with the Author's permission.
+- [x] Candidate 1 reviewed: ChatGPT confirmed the checksums, the 156 files of the review package and the results archive.
+- [x] Candidate 1 kept in `out/release_candidate_1`, with a copy outside the project folder. The files to publish are in `out/release_upload`.
+- [x] Instructions with the licence duties in [RELEASING.md](RELEASING.md), and the release text in [RELEASE_NOTES.md](RELEASE_NOTES.md), written for a prerelease.
+- [ ] H12, or the Author's decision to publish a prerelease without it.
+- [ ] Set the version and date in `CHANGELOG.md`. For a stable release, adapt the release text too.
+- [ ] Push, merge and tag, each only with the Author's permission.
+- [ ] Upload the viewer **and Qt's source** in the same release, then publish, only with the Author's permission.
+- [ ] Download the published files again and compare the checksums.
+
+## 5. Known limits that the release must name
+
+- H12, if it is still untested.
+- One camera model with YUY2 only, its need for `assume_progressive`, and its lower frame rate in some tests.
+- The first picture 4.4 s after plugging in on Windows 11, limit 5 s.
+- Windows 10 tested on one PC. H1 and H7 narrowly missed the frame rate there on 2026-12-30 and were not repeated.
+- A new capture for each start should still lose handles on Windows 10.
+- The programs are not signed, so Windows may warn after a download.
+- With AddressSanitizer, `DLL.ExportsAndDependencies` fails as documented, because of the checker's own DLL. No memory error was found.
+- Linux is experimental and only offered as source.

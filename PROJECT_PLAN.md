@@ -18,6 +18,8 @@ Later on 2026-12-31: The Author decided: a faster webcam is optional for later d
 
 Later on 2026-12-31: The short regression ran on the Windows 10 PC with the same files. **H2, H4, H5, H8 and H11 are passed there,** H2 with 97.7 to 99.3 % of the offered rate and no lost handles. ChatGPT confirmed the results. H1 and H7 were not repeated on Windows 10. **H12 is still untested,** and publishing is not decided.
 
+Later on 2026-12-31: ChatGPT approved release candidate 1. The Author decided: its exact files are kept, and there are no more library, performance or limit changes before the release. H12 stays open until there is a physical PC without Visual Studio. Without one, a prerelease that names H12 as untested is prepared. The Linux source stays, but the Linux SDK is not part of the Windows release. See `docs/RELEASING.md`.
+
 2026-12-29: The eight milestones and decisions D1 to D4 are approved with refinements, which are included here. Milestone 3 does not start before the results of Milestone 2 have been reviewed and approved.
 
 ## 1. Direction
