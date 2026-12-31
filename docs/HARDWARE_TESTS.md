@@ -117,6 +117,24 @@ Investigation without a camera, on the second PC on 2026-12-30 with `lifecycle_c
 
 Starting and stopping Media Foundation, listing, and the library's own threads, events and objects do not lose handles. What remains is opening, reading from and closing the real camera, in the library or below it. The next tests need the camera and its own permission: the same loops with plain Media Foundation (`open`, `sync`, `async`) and with the library (`library`), each also with `--persistent-mf`.
 
+**With the camera,** on 2026-12-30 with the Author's permission: 14 runs with `tools/lifecycle_series.ps1` (pilot, main and long series), each in a new process under a time limit. All ended with `OK`, no process was left, every asynchronous callback was released, and every round negotiated YUY2 640x480 30/1 fps, progressive. No picture was shown, saved or sent. The logs are in `out/lifecycle/` on the second PC.
+
+| What repeats, from round 5 on | Media Foundation started for each round | Kept started for the whole run |
+|---|---|---|
+| Plain MF: create the camera source, shut it down, read nothing (`open`) | +17.00 per round, all `EtwRegistration` | 0 |
+| Plain MF: synchronous reading (`sync`) | +17.00, all `EtwRegistration` | 0 |
+| Plain MF: reading like the library (`async`) | +17.00, all `EtwRegistration` (100 rounds: the same) | 0 |
+| The library (`library`) | +17.00, all `EtwRegistration` (100 rounds: the same) | 0 |
+
+**Confirmed by these measurements:**
+
+- The 17 handles of H2 are `EtwRegistration` handles, registrations for Windows event tracing. No other type grows: not threads, events, files or ALPC ports.
+- Plain Media Foundation without any code of this library loses exactly the same, even when it only creates the camera's source and shuts it down. The library adds nothing measurable.
+- They are lost only when Media Foundation is shut down and started again around a camera session. If it stays started, nothing grows, with or without the library. Without a camera, shutting it down and starting it again loses nothing.
+- The loss does not level off within 100 rounds, and closing the library does not give the handles back. Private memory grows with them, about 14 KB per round.
+
+**Not confirmed, still hypotheses:** which Windows component registers them (perhaps part of the Windows 10 camera path that is loaded with the camera's source), whether the kernel driver plays any part, and whether Windows 11 behaves the same. The library is unchanged. A change, for example keeping Media Foundation started while a capture object exists, needs a review first. H2 stays **not passed** under its unchanged limit.
+
 ## Commands for the next tests
 
 Each one turns the camera on and needs its own permission. `capture_probe` now also prints the time to the first frame, the share of the offered rate, handles and memory. In a long run it measures handles and memory every 10 seconds, prints them with the rate every minute, and compares the end with minutes 5 to 10, as H7 asks. Too much growth ends in `FAILED`.
