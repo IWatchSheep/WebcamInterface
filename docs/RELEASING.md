@@ -91,9 +91,11 @@ git tag -a v1.0.0-rc.1 -m "Webcam Interface 1.0.0, release candidate 1"
 git push origin v1.0.0-rc.1
 ```
 
+**Who can see it.** On 2026-12-31 the repository on GitHub was private. A release there is seen only by people with access, and the links in the README do not work for others. To publish for everyone, make the repository public first: *Settings > General > Danger Zone > Change repository visibility*. This is (P) too. It shows the whole history, all branches and all tags, and what others have copied by then cannot be taken back.
+
 **6. Prepare a draft on GitHub.** *Releases > Draft a new release*, choose the existing tag, paste the release text, and upload the four files from `out/release_upload`. Tick *Set as a pre-release* if it is one. Press **Save draft**. Nobody else can see it yet, but the files are already sent to GitHub, so this step is (P) too.
 
-**7. (P) Publish** after checking the draft: the right tag, the prerelease mark, four files, and Qt's source among them.
+**7. (P) Publish** after checking the draft: the right tag, the prerelease mark, four files, Qt's source among them, and who can see the repository.
 
 **8. Check what others get.** Download all four files again and compare them with `SHA256SUMS.txt`.
 

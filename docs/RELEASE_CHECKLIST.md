@@ -75,6 +75,7 @@ Run on 2026-12-31, see [HARDWARE_TESTS.md](HARDWARE_TESTS.md#final-tests-on-wind
 - [x] Version and date in `CHANGELOG.md` for rc.1.
 - [ ] H12, before the stable release. Then adapt the changelog and the release text.
 - [ ] Push, merge and tag, each only with the Author's permission.
+- [ ] Decide whether the GitHub repository, private on 2026-12-31, becomes public. Only with the Author's permission.
 - [ ] Upload the viewer **and Qt's source** in the same release, then publish, only with the Author's permission.
 - [ ] Download the published files again and compare the checksums.
 
