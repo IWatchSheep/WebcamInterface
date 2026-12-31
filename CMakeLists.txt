@@ -439,10 +439,15 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
                 "-DPROBE=$<TARGET_FILE:lifecycle_check>" "-DARGUMENTS=--mode;open;--camera;No such camera"
                 -DEXPECTED_CODE=2 "-DEXPECTED_TEXT=also need the mode"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_probe.cmake")
+            # Keeping only COM and keeping both are different experiments, so asking for both is refused.
+            add_test(NAME TOOL.LifecycleOnePersistence COMMAND ${CMAKE_COMMAND}
+                "-DPROBE=$<TARGET_FILE:lifecycle_check>" "-DARGUMENTS=--mode;com-mf;--persistent-mf;--persistent-com"
+                -DEXPECTED_CODE=2 "-DEXPECTED_TEXT=keep only COM started"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_probe.cmake")
             # Starting and stopping the test pattern again and again must not cost handles (H2).
             add_test(NAME TOOL.LifecyclePattern COMMAND lifecycle_check
                 --mode pattern --cycles 40 --frames 5 --settle 100 --from 10 --max-growth 4)
-            set_tests_properties(TOOL.LifecycleNeedsName TOOL.LifecycleNeedsMode TOOL.LifecyclePattern
+            set_tests_properties(TOOL.LifecycleNeedsName TOOL.LifecycleNeedsMode TOOL.LifecycleOnePersistence TOOL.LifecyclePattern
                 PROPERTIES TIMEOUT 120)
         endif()
         add_test(NAME DLL.LoadAndUnload COMMAND webcam_module_tests $<TARGET_FILE:webcam_interface>)

@@ -79,6 +79,7 @@ struct Arguments {
     int judge_from{5};
     std::optional<int> max_growth;
     bool persistent_mf{};
+    bool persistent_com{}; // COM only: every round still starts and shuts down Media Foundation
     bool assume_progressive{};
     std::wstring camera;
     // The camera mode for open, sync and async. All four are needed for them.
@@ -113,6 +114,7 @@ int usage() {
         "  --frames NUMBER        frames per round, default 30\n"
         "  --settle MS            wait after each round before counting, default 500\n"
         "  --persistent-mf        keep COM and Media Foundation started for the whole run\n"
+        "  --persistent-com       keep only COM started; each round starts Media Foundation itself\n"
         "  --from NUMBER          judge growth from this round to the last, default 5\n"
         "  --max-growth NUMBER    fail if handles grow by more than this from --from to the last round\n"
         "  --assume-progressive   for library mode, as capture_probe\n"
@@ -153,6 +155,10 @@ std::optional<Arguments> read_arguments(int argc, wchar_t** argv) {
         const std::wstring option = argv[index];
         if (option == L"--persistent-mf") {
             result.persistent_mf = true;
+            continue;
+        }
+        if (option == L"--persistent-com") {
+            result.persistent_com = true;
             continue;
         }
         if (option == L"--assume-progressive") {
@@ -226,7 +232,8 @@ std::optional<Arguments> read_arguments(int argc, wchar_t** argv) {
             result.judge_from = from.value_or(result.judge_from);
         }
     }
-    if (!have_mode || uses_camera(result.mode) == result.camera.empty()) {
+    if (!have_mode || uses_camera(result.mode) == result.camera.empty() ||
+        (result.persistent_mf && result.persistent_com)) {
         return std::nullopt;
     }
     const bool mode_given = result.subtype && result.width && result.height && result.fps;
@@ -992,6 +999,9 @@ void print_settings(const Arguments& arguments, int argc, wchar_t** argv) {
         std::cout << (arguments.persistent_mf ? "COM and Media Foundation started once for the whole run\n"
                                               : "COM and Media Foundation started for each round\n");
     }
+    if (arguments.persistent_com) {
+        std::cout << "This program also keeps COM started for the whole run, but not Media Foundation\n";
+    }
     if (uses_camera(arguments.mode)) {
         std::cout << "Camera \"" << narrow(arguments.camera) << '"';
         if (plain_camera(arguments.mode)) {
@@ -1012,7 +1022,7 @@ int run(const Arguments& arguments, int argc, wchar_t** argv) {
 
     // Kept started by this thread for the whole run, if wanted. Rounds still run on their own threads.
     Platform held;
-    if (arguments.persistent_mf && !held.start(true)) {
+    if ((arguments.persistent_mf || arguments.persistent_com) && !held.start(arguments.persistent_mf)) {
         std::cout << "FAILED\n";
         return 1;
     }

@@ -33,6 +33,7 @@ $runs = switch ($Series) {
         @{ Name = 'pattern'; Limit = 300; Arguments = @('--mode', 'pattern', '--cycles', '50', '--frames', '30') }
         @{ Name = 'com-mf'; Limit = 300; Arguments = @('--mode', 'com-mf', '--cycles', '100', '--settle', '300') }
         @{ Name = 'com-mf-persistent'; Limit = 300; Arguments = @('--mode', 'com-mf', '--cycles', '100', '--settle', '300', '--persistent-mf') }
+        @{ Name = 'com-mf-persistent-com'; Limit = 300; Arguments = @('--mode', 'com-mf', '--cycles', '100', '--settle', '300', '--persistent-com') }
         @{ Name = 'list'; Limit = 300; Arguments = @('--mode', 'list', '--cycles', '50', '--settle', '300') }
         @{ Name = 'library-list'; Limit = 300; Arguments = @('--mode', 'library-list', '--cycles', '50', '--settle', '300') }
     }
@@ -57,6 +58,8 @@ $runs = switch ($Series) {
     'Compare' {
         @{ Name = 'open'; Limit = 120; Arguments = (Plain 'open' 20 5) }
         @{ Name = 'library'; Limit = 180; Arguments = (Library 20 5) }
+        @{ Name = 'open-persistent-com'; Limit = 120; Arguments = (Plain 'open' 20 5) + @('--persistent-com') }
+        @{ Name = 'library-persistent-com'; Limit = 180; Arguments = (Library 20 5) + @('--persistent-com') }
         @{ Name = 'open-persistent'; Limit = 120; Arguments = (Plain 'open' 20 5 -Persistent) }
         @{ Name = 'library-persistent'; Limit = 180; Arguments = (Library 20 5 -Persistent) }
         @{ Name = 'library-persistent-idle'; Limit = 90; Arguments = (Library 2 1 -Persistent) + @('--settle', '10000') }
