@@ -42,10 +42,10 @@ Run on 2026-12-31, see [HARDWARE_TESTS.md](HARDWARE_TESTS.md#final-tests-on-wind
 | [x] | **H6**, camera blocked in Windows' privacy settings, then **H6Recovery** | Passed in the second try: a clear error within 171 ms and no frame, then it worked again |
 | [x] | **H8, H9, H11** with the new viewer package | Passed, by hand |
 | [x] | **H10**, colours and movement | Passed, by eye |
-| [ ] | **H13**, both example programs with a camera | `frame_example` passed with the camera. `console_example` works, but only has a test pattern by design. The Author decides whether this fulfils H13 |
+| [x] | **H13**, `console_example` with the test pattern and `frame_example` with a physical webcam | Passed. The wording was clarified with the Author's explicit approval |
 | [ ] | **H12**, on a PC without Visual Studio | Both present PCs have it, so another physical PC is needed. No virtual machine or Windows Sandbox |
 
-**Windows 10: a short regression only,** because the same library was already measured there
+**Windows 10: a short regression only,** because the same library was already measured there. Prepared as `WebcamInterface-Win10-FinalCheck-2026-12-31.zip` (`42357025...`) with the unchanged test kit `77c957bd...`, not run yet. The camera needs a bright place, or H2 fails because of the light.
 
 | | Test | Why |
 |---|---|---|

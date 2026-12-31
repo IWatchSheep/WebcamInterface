@@ -12,7 +12,7 @@ Later on 2026-12-31: The changed library ran with the real camera on the Windows
 
 Later on 2026-12-31: The Author decided: Windows 11 is the main system, Windows 10 is described as tested on one PC, and Linux stays experimental until it was tested on a real PC with a real camera. A faster webcam will be tested before the stable release, and other work goes on until then. Until the release, a development preview of the SDK serves the Author's own projects.
 
-Later on 2026-12-31: The final tests ran on the Windows 11 PC. **H1 to H11 are passed there,** with 99 % of the offered frame rate in H1, H2 and H7. H3 and H6 passed in a second try, because the camera was neither in use nor blocked in the first. In H13, `frame_example` passed with the camera. `console_example` only has a test pattern by design, so whether H13 is fulfilled is for the Author to decide. H12 is open.
+Later on 2026-12-31: The final tests ran on the Windows 11 PC. **H1 to H11 are passed there,** with 99 % of the offered frame rate in H1, H2 and H7. H3 and H6 passed in a second try, because the camera was neither in use nor blocked in the first. **H13 is fulfilled** with the clarified wording in Milestone 6, which the Author approved: `frame_example` with the camera, `console_example` with the test pattern. H12 is open.
 
 Later on 2026-12-31: The Author decided: a faster webcam is optional for later development and not needed for the Windows 11 release tests. There are no further performance changes before the release. The 4.4 s to the first frame after plugging in are a pass with a limited margin.
 
@@ -50,7 +50,7 @@ WebcamInterface is an independent C++20 webcam library with a plain C interface.
 | 3 | Viewer: first window with the test pattern | 2 reviewed and approved | Written, automatic tests pass. Display scaling not judged by eye |
 | 4 | Viewer: cameras, errors and settings | 3 | Written, automatic tests pass. H8, H9 and H11 passed by hand on the second PC, H10 provisional |
 | 5 | SDK 1.0 for Windows | 4 | Written, automatic tests pass. H12 (a PC without Visual Studio) not run, not published |
-| 6 | `WebcamInterfaceExample` repository | 5 | Written in a local folder, tests pass. H13: `frame_example` passed with the camera. Not on GitHub |
+| 6 | `WebcamInterfaceExample` repository | 5 | Written in a local folder, tests pass, H13 passed. Not on GitHub |
 | 7 | Linux: library with V4L2 | 6 | Written, tested with a virtual camera. No real Linux PC yet |
 | 8 | Linux: viewer, SDK and example | 7 | Works on Ubuntu 26.04 with X11 in an emulated PC. Wayland and real cameras not tried |
 
@@ -244,7 +244,12 @@ A separate repository that shows how another program uses the SDK. Creating it o
 
 **Automatic tests:** `EXAMPLE.Console`, `EXAMPLE.Frame`, each with the test pattern and a time limit.
 
-**Manual hardware tests:** H13, both examples with a real camera chosen by name.
+**Manual hardware tests:** H13:
+
+- `console_example`: successfully capture frames from the built-in test pattern.
+- `frame_example`: successfully capture frames from a physical webcam.
+
+This is a clarification that the Author explicitly approved on 2026-12-31. The original wording was "H13, both examples with a real camera chosen by name". `console_example` never uses a camera, by design, and the examples stay simple.
 
 ### Milestone 7: Linux library with V4L2
 

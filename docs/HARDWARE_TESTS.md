@@ -107,7 +107,7 @@ On the main PC (Windows 11 Pro, build 26300.10253, driver `usbvideo` 10.0.26100.
 | `frame_example "USB 2.0 Camera" --assume-progressive` | 78 pictures in 3 seconds including the start, average brightness 42.4 %, exit code 0 | **Passed, with the camera** |
 | `console_example` | First picture 640 x 480, 60 pictures in 2 seconds, exit code 0 | **Works, with the test pattern** |
 
-The plan asked for both programs with a camera. `console_example` cannot do that: it is the smallest program for the SDK and never uses a camera, by design. So one of the two was tested with a camera.
+**H13 is passed.** The plan first asked for both programs with a camera. `console_example` cannot do that: it is the smallest program for the SDK and never uses a camera, by design. After these runs, on 2026-12-31, the Author explicitly approved this clarification of the requirement: `console_example` captures frames from the built-in test pattern, `frame_example` from a physical webcam. Both results above stay as they were measured.
 
 **The first try of H3 and H6** (03:41 and 03:43) does not count. The camera ran at 99.7 % in both, and the kit marked H6 as `FAILED`. It was not a fault of the library:
 
