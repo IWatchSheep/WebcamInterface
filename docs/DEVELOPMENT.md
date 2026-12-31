@@ -118,6 +118,8 @@ tools\lifecycle_series.ps1 -Series Pilot -CameraPermission   # Only after the Au
 tools\lifecycle_series.ps1 -Series Compare -CameraPermission # Short comparison of two computers, also only then
 ```
 
+**On a PC without the project.** `testkit/h2_compare/make_kit.ps1 -Output FOLDER` collects the Release program, its DLL, the C++ runtime and scripts for the `Compare` series. It needs only Windows PowerShell 5.1 there, and asks before it turns the camera on. Its summary says `COMPLETE` only if all seven runs hold valid measurements. More handles than the H2 limit allows are a valid measurement.
+
 **`async` compared with the library.** The same: one read at a time, issued and awaited by the thread that owns the reader, the same reader settings, frame memory locked and unlocked, then `Flush`, waiting for `OnFlush` and for running callbacks, releasing the reader and the callback, waiting until the callback object is gone, and only then `IMFMediaSource::Shutdown`. Different: frames are not converted to RGBA, the buffer is always locked with `Lock`, while the library uses `Lock2DSize` when the buffer offers it, no freshness or format-change handling, and there is no `CaptureService`, catalogue or C interface around it. A difference in handles between `async` and `library` points to those parts.
 
 `TOOL.LifecyclePattern` and `MF.RepeatedSessionsKeepHandles` repeat the check without a camera in the normal tests.

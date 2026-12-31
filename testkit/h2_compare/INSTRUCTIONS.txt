@@ -1,0 +1,47 @@
+H2 COMPARISON ON THE WINDOWS 10 PC
+==================================
+
+It finds out what must stay started so that Windows 10 loses no handles:
+nothing, only COM, or COM and Media Foundation. Nothing needs to be built or
+installed. It takes about 5 minutes and turns the camera on and off 122 times.
+No picture is shown, saved or sent.
+
+
+THE TEST
+
+1. Copy this whole folder from the USB drive to the Windows 10 PC, for example
+   to the Desktop.
+2. Plug in the Blackweb camera, "USB 2.0 Camera". Close every program that uses
+   a camera.
+3. Double-click START_TEST.cmd.
+   If Windows shows a blue warning, choose "More info", then "Run anyway".
+4. It checks the files, the program and the camera first. The camera is still off.
+5. Type YES in capital letters to allow the camera, then press Enter.
+   Anything else ends the test without turning it on.
+6. Do not unplug the camera and do not start other camera programs until
+   "Measurement:" appears.
+
+"COMPLETE" means that all 7 runs gave valid numbers. "OVER THE LIMIT" is then a
+result and not a fault: it is expected for the runs that lost handles before.
+
+If it says "NOT STARTED", the line tells why, and the camera stayed off.
+If it says "NOT COMPLETE", do not run it again. Bring the results back.
+
+
+BRING THE RESULTS BACK
+
+1. Copy the folder "results" from inside this folder to the USB drive.
+2. Remove the USB drive safely and plug it into the newer PC.
+3. Tell Claude where it is, for example D:\results.
+   Claude checks it with the SHA256SUMS.txt inside and compares the two PCs.
+
+
+WHAT IS IN HERE
+
+START_TEST.cmd        Starts the test
+run_test.ps1          Checks, permission, power state, summary
+lifecycle_series.ps1  Runs each measurement with a time limit
+program\              The same program and DLL as in the Windows 11 test, and
+                      Microsoft's C++ runtime files
+LICENSE               The licence of this project
+SHA256SUMS.txt        Checksums of all files above
