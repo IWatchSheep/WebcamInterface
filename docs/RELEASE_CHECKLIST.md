@@ -64,6 +64,7 @@ Run on 2026-12-31, see [HARDWARE_TESTS.md](HARDWARE_TESTS.md#final-tests-on-wind
 - [x] Linux SDK made again as an experimental version. All tests pass in an emulated PC with fake cameras.
 - [x] Dependencies, checksums, licence texts, notice and Qt source checked with `tools/check_packages.ps1`.
 - [x] Development preview of the SDK for the Author's own projects, made from a committed state.
-- [ ] Run all automatic tests on the final commit, and the old 1.0 program with the final DLL.
+- [x] Run all automatic tests on the final code, and the old 1.0 program with the final DLL. Done on 2026-12-31 at `593a1bb`; only documents changed after it. Windows Release 179 of 179, Debug 177 and 2 skipped as documented, portable 18 of 18, AddressSanitizer 160 of 161 with the documented exception. Linux was not repeated, because its code has not changed since `e69734b`.
+- [x] Windows release candidate 1 in `out/release_candidate_1`: SDK (`7880ef28...`), viewer (`30dce492...`), Qt source (`cd837bb9...`), and the test kit (`77c957bd...`) for H12. These are the very files of the hardware tests, not built again. A fresh build of `593a1bb` has the same machine code.
 - [ ] Offer the Qt source archive beside the viewer ZIP, in the same release.
 - [ ] Push, merge, tag and publish, each only with the Author's permission.
