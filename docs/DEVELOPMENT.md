@@ -115,6 +115,7 @@ Camera modes need `--camera "NAME"` with the exact name. The plain ones also nee
 ```powershell
 tools\lifecycle_series.ps1 -Series NoCamera
 tools\lifecycle_series.ps1 -Series Pilot -CameraPermission   # Only after the Author agreed
+tools\lifecycle_series.ps1 -Series Compare -CameraPermission # Short comparison of two computers, also only then
 ```
 
 **`async` compared with the library.** The same: one read at a time, issued and awaited by the thread that owns the reader, the same reader settings, frame memory locked and unlocked, then `Flush`, waiting for `OnFlush` and for running callbacks, releasing the reader and the callback, waiting until the callback object is gone, and only then `IMFMediaSource::Shutdown`. Different: frames are not converted to RGBA, the buffer is always locked with `Lock`, while the library uses `Lock2DSize` when the buffer offers it, no freshness or format-change handling, and there is no `CaptureService`, catalogue or C interface around it. A difference in handles between `async` and `library` points to those parts.

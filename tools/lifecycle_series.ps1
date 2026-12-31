@@ -5,7 +5,7 @@
 # camera in an unknown state is not used again. Every run is written to its own file with its exact
 # command. Series that turn a camera on need -CameraPermission, given only after the Author agreed.
 param(
-    [Parameter(Mandatory)][ValidateSet('NoCamera', 'Pilot', 'Main', 'Long')][string]$Series,
+    [Parameter(Mandatory)][ValidateSet('NoCamera', 'Pilot', 'Compare', 'Main', 'Long')][string]$Series,
     [string]$Camera = 'USB 2.0 Camera',
     [string]$Program = (Join-Path $PSScriptRoot '..\build\Release\lifecycle_check.exe'),
     [string]$OutputFolder = (Join-Path $PSScriptRoot '..\out\lifecycle'),
@@ -51,6 +51,15 @@ $runs = switch ($Series) {
         @{ Name = 'sync-persistent'; Limit = 300; Arguments = (Plain 'sync' 30 5 -Persistent) }
         @{ Name = 'async-persistent'; Limit = 300; Arguments = (Plain 'async' 30 5 -Persistent) }
         @{ Name = 'library-persistent'; Limit = 300; Arguments = (Library 30 5 -Persistent) }
+    }
+    # Short comparison of two computers. 20 rounds judged from round 5 is exactly the window of test H2.
+    # The last run idles 10 s after each stop, to see from outside that the camera is closed meanwhile.
+    'Compare' {
+        @{ Name = 'open'; Limit = 120; Arguments = (Plain 'open' 20 5) }
+        @{ Name = 'library'; Limit = 180; Arguments = (Library 20 5) }
+        @{ Name = 'open-persistent'; Limit = 120; Arguments = (Plain 'open' 20 5 -Persistent) }
+        @{ Name = 'library-persistent'; Limit = 180; Arguments = (Library 20 5 -Persistent) }
+        @{ Name = 'library-persistent-idle'; Limit = 90; Arguments = (Library 2 1 -Persistent) + @('--settle', '10000') }
     }
     'Long' {
         @{ Name = 'library-100'; Limit = 600; Arguments = (Library 100 5) }
