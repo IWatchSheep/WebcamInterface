@@ -110,7 +110,7 @@ struct SourceSnapshot {
 // frame carries the session id given to start().
 class ICaptureSource {
 public:
-    // May wait for native work. The runtime destroys a source only after finished() was true.
+    // May wait for native work. The runtime destroys a source only after close() was true.
     virtual ~ICaptureSource() = default;
 
     [[nodiscard]] virtual SourceKind kind() const noexcept = 0;
@@ -129,12 +129,16 @@ public:
     [[nodiscard]] virtual SourceSnapshot snapshot() const = 0;
     [[nodiscard]] virtual std::optional<SourceFrame> take_latest() = 0;
 
-    // True when no native work is left, so the source can be destroyed. False if that cannot be
+    // True when no camera work is left, so the device is free for others. False if that cannot be
     // determined. A listing that ended with cleanup_confirmed false is finished, but keeps the
     // device kind blocked.
     [[nodiscard]] virtual bool finished() const noexcept = 0;
     // True when this kind of device cannot be used again in this process.
     [[nodiscard]] virtual bool permanently_failed() const noexcept = 0;
+    // For a source that is given up, once it has finished. Gives back what it keeps between
+    // sessions, without waiting for it. True when destroying the source no longer waits for native
+    // work; otherwise it is asked again. Nothing else may be started afterwards.
+    [[nodiscard]] virtual bool close() noexcept = 0;
 };
 
 // Neither makes a camera call by itself.

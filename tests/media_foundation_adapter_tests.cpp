@@ -77,6 +77,14 @@ struct World {
     std::vector<std::pair<std::wstring, std::wstring>> devices{{L"Fake A", L"fake-link-a"}};
     std::atomic<int> live_objects{};
     std::atomic<int> co_balance{};
+    std::atomic<int> co_calls{};
+    int failing_co_call{}; // Counted from 1; 0 means none
+    HRESULT co_failure{E_OUTOFMEMORY};
+    HRESULT co_success{S_FALSE}; // Also a success that must be balanced.
+    std::shared_ptr<Hold> hold_co_call; // For the second call, the first after a listing
+    bool real_com{};
+    std::map<std::thread::id, int> com_threads; // Starts minus ends of each thread, under "gate"
+    std::atomic<int> foreign_com_ends{};
     std::atomic<int> startups{};
     std::atomic<int> shutdowns{};
     std::atomic<int> activations{};
@@ -437,12 +445,38 @@ public:
 
     MediaFoundationProcessState& process_state() noexcept override { return world_->process; }
     HRESULT co_initialize() noexcept override {
-        world_->note_thread();
-        ++world_->co_balance;
-        return S_FALSE; // Also a success that must be balanced.
+        const int call = ++world_->co_calls;
+        if (call == 2 && world_->hold_co_call) {
+            world_->hold_co_call->wait();
+        }
+        const HRESULT result = call == world_->failing_co_call ? world_->co_failure
+            : world_->real_com ? CoInitializeEx(nullptr, COINIT_MULTITHREADED)
+                               : world_->co_success;
+        if (SUCCEEDED(result)) {
+            ++world_->co_balance;
+            std::lock_guard lock(world_->gate);
+            ++world_->com_threads[std::this_thread::get_id()];
+        }
+        return result;
     }
-    void co_uninitialize() noexcept override { --world_->co_balance; }
-    HRESULT mf_startup() noexcept override { ++world_->startups; return S_OK; }
+    void co_uninitialize() noexcept override {
+        if (world_->real_com) {
+            CoUninitialize();
+        }
+        --world_->co_balance;
+        std::lock_guard lock(world_->gate);
+        const auto own = world_->com_threads.find(std::this_thread::get_id());
+        if (own == world_->com_threads.end()) {
+            ++world_->foreign_com_ends;
+        } else if (--own->second == 0) {
+            world_->com_threads.erase(own);
+        }
+    }
+    HRESULT mf_startup() noexcept override {
+        world_->note_thread();
+        ++world_->startups;
+        return S_OK;
+    }
     HRESULT mf_shutdown() noexcept override { ++world_->shutdowns; return world_->mf_shutdown_result; }
     HRESULT enum_device_sources(IMFAttributes* attributes, IMFActivate*** items, UINT32* count) noexcept override {
         GUID type{};
@@ -539,9 +573,11 @@ std::shared_ptr<BackendPlatform> platform_for(const std::shared_ptr<World>& worl
     return make_media_foundation_platform(std::make_shared<FakeApi>(world));
 }
 
-void check_balanced(const World& world) {
+// "lasting" is how many services have started a camera and still exist: each keeps COM started once.
+void check_balanced(const World& world, int lasting = 0) {
     CHECK_EQ(world.live_objects.load(), 0);
-    CHECK_EQ(world.co_balance.load(), 0);
+    CHECK_EQ(world.co_balance.load(), lasting);
+    CHECK_EQ(world.foreign_com_ends.load(), 0);
     CHECK_EQ(world.startups.load(), world.shutdowns.load());
     CHECK_EQ(world.sources.load(), world.source_shutdowns.load());
     CHECK_EQ(world.activations.load(), 0);
@@ -569,7 +605,7 @@ std::optional<FramePacket> capture_one(
         CHECK(service.stop(*started.value).succeeded);
         wait_for_state(service, CaptureState::idle, "Adapter session did not stop cleanly.");
     }
-    check_balanced(*world);
+    check_balanced(*world, 1);
     CHECK_EQ(world->foreign_types.load(), 0);
     return frame;
 }
@@ -720,7 +756,7 @@ void test_unlock_failure_is_unconfirmed() {
         CHECK_EQ(record->unlocks.load(), 1);
         CHECK_EQ(record->released.load(), 0);
         CHECK_EQ(world->startups.load() - world->shutdowns.load(), 1);
-        CHECK_EQ(world->co_balance.load(), 1);
+        CHECK_EQ(world->co_balance.load(), 2); // The session's own and the lasting one
     }
 }
 
@@ -828,8 +864,10 @@ void test_mf_shutdown_failure() {
     wait_until([&service]() { return service.snapshot().native_code != 0; },
         "MFShutdown failure was not reported.");
     check_unconfirmed(service);
-    CHECK_EQ(world->co_balance.load(), 0);
+    CHECK_EQ(world->co_balance.load(), 1);
     CHECK_EQ(world->startups.load(), world->shutdowns.load());
+    service.destroy();
+    CHECK_EQ(world->co_balance.load(), 0);
 
     auto catalog_world = std::make_shared<World>();
     catalog_world->mf_shutdown_result = E_FAIL;
@@ -875,6 +913,181 @@ void test_repeated_sessions_keep_handles() {
         throw TestFailure("Handles grew from " + std::to_string(before) + " to " + std::to_string(after) +
             " in 50 sessions.");
     }
+}
+
+// Between the first camera session and the end of the service, COM stays started once, on the
+// service's own thread. Every session still starts and ends COM and Media Foundation itself.
+void test_lasting_com_sessions() {
+    for (const HRESULT success : {S_OK, S_FALSE}) {
+        auto world = std::make_shared<World>();
+        world->co_success = success;
+        world->samples = {make_sample({linear(join({kRow0, kRow1}))})};
+        TestService service(platform_for(world));
+        static_cast<void>(enumerate_devices(service));
+        check_balanced(*world); // Listing alone keeps nothing.
+        std::map<std::thread::id, int> lasting;
+        for (int round = 0; round < 50; ++round) {
+            world->reads = 0;
+            CHECK(capture_one(world, service));
+            std::lock_guard lock(world->gate);
+            CHECK_EQ(world->com_threads.size(), 1U);
+            CHECK_EQ(world->com_threads.begin()->second, 1);
+            if (round == 0) {
+                lasting = world->com_threads;
+            }
+            CHECK(world->com_threads == lasting);
+            CHECK(!world->native_threads.contains(lasting.begin()->first)); // Only COM is kept there.
+        }
+        // 51 listings, 50 sessions and one lasting start.
+        CHECK_EQ(world->startups.load(), 101);
+        CHECK_EQ(world->co_calls.load(), 102);
+        CHECK_EQ(world->source_shutdowns.load(), 50);
+        service.destroy();
+        check_balanced(*world);
+        CHECK(world->com_threads.empty());
+    }
+}
+
+void test_lasting_com_failures() {
+    // Calls: 1 listing, 2 the lasting start, 3 the session's own start.
+    for (const HRESULT code : {E_OUTOFMEMORY, RPC_E_CHANGED_MODE}) {
+        for (const int failing : {2, 3}) {
+            auto world = std::make_shared<World>();
+            world->samples = {make_sample({linear(join({kRow0, kRow1}))})};
+            world->failing_co_call = failing;
+            world->co_failure = code;
+            TestService service(platform_for(world));
+            const auto token = enumerate_devices(service).devices.front().token;
+            CHECK(service.start(token));
+            wait_for_state(service, CaptureState::error, "The COM failure was not reported.");
+            CHECK_EQ(service.snapshot().native_code, static_cast<std::int32_t>(code));
+            CHECK(service.snapshot().message.find("CoInitializeEx") != std::string::npos);
+            CHECK_EQ(world->sources.load(), 0);
+            CHECK_EQ(world->startups.load(), 1); // The listing's
+            check_balanced(*world, failing == 2 ? 0 : 1); // A failed start is never ended.
+            CHECK(service.start(token)); // The same selection works again.
+            wait_until([&]() { return service.take_latest().has_value(); }, "The retry gave no frame.");
+            CHECK_EQ(world->co_balance.load(), 2);
+            service.destroy(); // Also stops the running session.
+            check_balanced(*world);
+        }
+    }
+}
+
+void test_lasting_com_stop_during_start() {
+    for (const int failing : {0, 2}) {
+        for (const bool destroy : {false, true}) {
+            auto world = std::make_shared<World>();
+            world->hold_co_call = std::make_shared<Hold>();
+            world->failing_co_call = failing;
+            TestService service(platform_for(world));
+            const auto id = start_service(service);
+            wait_until([&]() { return world->hold_co_call->entered(); }, "COM was not started.");
+            if (destroy) {
+                CHECK(!service.close());
+            } else {
+                CHECK(service.stop(id).succeeded);
+            }
+            world->hold_co_call->release();
+            wait_for_state(service, CaptureState::idle, "The stop did not finish.");
+            CHECK_EQ(world->sources.load(), 0);
+            if (!destroy) {
+                check_balanced(*world, failing == 0 ? 1 : 0);
+            }
+            service.destroy();
+            check_balanced(*world);
+        }
+    }
+}
+
+// Each service keeps its own. Destroying one takes nothing from the others.
+void test_lasting_com_several_services() {
+    auto world = std::make_shared<World>();
+    world->samples = {make_sample({linear(join({kRow0, kRow1}))})};
+    TestService first(platform_for(world));
+    TestService second(platform_for(world));
+    TestService listed(platform_for(world));
+    static_cast<void>(enumerate_devices(listed));
+    CHECK(capture_one(world, first));
+    world->reads = 0;
+    const auto id = start_service(second);
+    wait_until([&]() { return second.take_latest().has_value(); }, "No frame arrived.");
+    CHECK_EQ(world->co_balance.load(), 3); // Two lasting ones and the running session
+    first.destroy();
+    listed.destroy();
+    CHECK_EQ(world->co_balance.load(), 2);
+    CHECK(second.snapshot().state == CaptureState::running);
+    CHECK(second.stop(id).succeeded);
+    wait_for_state(second, CaptureState::idle, "The second session did not stop.");
+    check_balanced(*world, 1);
+    second.destroy();
+    check_balanced(*world);
+
+    // Many short-lived ones, one after another and overlapping.
+    for (int round = 0; round < 30; ++round) {
+        TestService a(platform_for(world));
+        TestService b(platform_for(world));
+        for (auto* const service : {&a, &b}) {
+            world->reads = 0;
+            const auto session = start_service(*service);
+            wait_until([&]() { return service->take_latest().has_value(); }, "No frame arrived.");
+            CHECK(service->stop(session).succeeded);
+            wait_for_state(*service, CaptureState::idle, "The session did not stop.");
+        }
+        check_balanced(*world, 2);
+    }
+    check_balanced(*world);
+}
+
+// Real COM, but still no camera. While any thread has started it, every other thread belongs to it
+// without asking, so this thread can see whether it is still started.
+bool com_is_started() {
+    APTTYPE type{};
+    APTTYPEQUALIFIER qualifier{};
+    return SUCCEEDED(CoGetApartmentType(&type, &qualifier));
+}
+
+void run_real_com_session(World& world, TestService& service) {
+    world.reads = 0;
+    const auto id = start_service(service);
+    wait_until([&]() { return service.take_latest().has_value(); }, "No frame arrived.");
+    CHECK(com_is_started());
+    CHECK(service.stop(id).succeeded);
+    wait_for_state(service, CaptureState::idle, "The session did not stop.");
+}
+
+void test_lasting_com_real() {
+    CHECK(!com_is_started());
+    auto world = std::make_shared<World>();
+    world->real_com = true;
+    world->samples = {make_sample({linear(join({kRow0, kRow1}))})};
+    TestService service(platform_for(world));
+    static_cast<void>(enumerate_devices(service));
+    CHECK(!com_is_started());
+    for (int round = 0; round < 5; ++round) {
+        run_real_com_session(*world, service);
+        CHECK(com_is_started());
+    }
+    service.destroy();
+    CHECK(!com_is_started());
+    check_balanced(*world);
+}
+
+// Leaves one stopped and one running service behind, both with real COM. CTest then checks that the
+// process still ends in time.
+void test_lasting_com_exit() {
+    auto world = std::make_shared<World>();
+    world->real_com = true;
+    world->samples = {make_sample({linear(join({kRow0, kRow1}))})};
+    TestService stopped(platform_for(world));
+    run_real_com_session(*world, stopped);
+    TestService running(platform_for(world));
+    static_cast<void>(start_service(running));
+    wait_until([&]() { return world->sources.load() == 2 && world->reads.load() > 1; }, "It did not run.");
+    stopped.keep_until_process_exit();
+    running.keep_until_process_exit();
+    static auto* const kept = new std::shared_ptr<World>(world);
+    CHECK(com_is_started() && *kept);
 }
 
 void test_owner_thread_only() {
@@ -1142,7 +1355,7 @@ void test_type_change_while_running() {
         CHECK(!format->color || format->color->matrix.value == YuvMatrix::bt709);
         CHECK(service.stop(id).succeeded);
         wait_for_state(service, CaptureState::idle, "Session did not stop.");
-        check_balanced(*world);
+        check_balanced(*world, 1);
     }
     // A change that cannot be converted stops the session with a reason.
     auto world = std::make_shared<World>();
@@ -1154,7 +1367,7 @@ void test_type_change_while_running() {
     static_cast<void>(start_service(service));
     wait_for_state(service, CaptureState::error, "Unsupported change was accepted.");
     CHECK(service.snapshot().message.find("UnsupportedMatrix") != std::string::npos);
-    check_balanced(*world);
+    check_balanced(*world, 1);
 }
 
 void test_interlace_policy() {
@@ -1282,6 +1495,12 @@ int main(int argc, char** argv) {
         TestCase{"MF.TC76.MfShutdownFailure", test_mf_shutdown_failure},
         TestCase{"MF.TC76.OwnerThread", test_owner_thread_only},
         TestCase{"MF.RepeatedSessionsKeepHandles", test_repeated_sessions_keep_handles},
+        TestCase{"MF.LastingCom.Sessions", test_lasting_com_sessions},
+        TestCase{"MF.LastingCom.Failures", test_lasting_com_failures},
+        TestCase{"MF.LastingCom.StopDuringStart", test_lasting_com_stop_during_start},
+        TestCase{"MF.LastingCom.SeveralServices", test_lasting_com_several_services},
+        TestCase{"MF.LastingCom.RealCom", test_lasting_com_real},
+        TestCase{"MF.LastingCom.Exit", test_lasting_com_exit},
         TestCase{"MF.TC76.WaitsForEarlierCapture", test_waits_for_earlier_capture},
         TestCase{"MF.TC109.YuvFrames", test_yuv_frames},
         TestCase{"MF.TC100.DeclaredStride", test_declared_stride},

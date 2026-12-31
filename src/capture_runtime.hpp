@@ -93,6 +93,8 @@ public:
     [[nodiscard]] RuntimeSnapshot snapshot();
     [[nodiscard]] TakeResult take_latest();
     [[nodiscard]] bool finished() noexcept;
+    // For the cleanup thread, once a given-up capture has finished. Never waits for native work.
+    [[nodiscard]] bool close() noexcept;
 
 private:
     friend class CaptureRuntime;
@@ -118,6 +120,7 @@ private:
     std::uint64_t frames_skipped_{};
     // Links given-up captures without allocating. Used only under the registry lock.
     Capture* next_retired_{};
+    bool closing_{}; // Used only by the cleanup thread
 };
 
 // One per process, never destroyed: the cleanup thread and stuck captures may outlive main().

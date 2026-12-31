@@ -133,7 +133,7 @@ Starting and stopping Media Foundation, listing, and the library's own threads, 
 - They are lost only when Media Foundation is shut down and started again around a camera session. If it stays started, nothing grows, with or without the library. Without a camera, shutting it down and starting it again loses nothing.
 - The loss does not level off within 100 rounds, and closing the library does not give the handles back. Private memory grows with them, about 14 KB per round.
 
-**Not confirmed, still hypotheses:** which Windows component registers them (perhaps part of the Windows 10 camera path that is loaded with the camera's source), whether the kernel driver plays any part, and whether Windows 11 behaves the same. The library is unchanged. A change, for example keeping Media Foundation started while a capture object exists, needs a review first. H2 stays **not passed** under its unchanged limit.
+**Not confirmed, still hypotheses:** which Windows component registers them (perhaps part of the Windows 10 camera path that is loaded with the camera's source), whether the kernel driver plays any part, and whether Windows 11 behaves the same. H2 stays **not passed** under its unchanged limit. What the library does about it is under "What the library does now" below.
 
 ### H2 on Windows 11, without a camera
 
@@ -150,10 +150,32 @@ On the main PC on 2026-12-30 at commit `3481e91`, with the Author's permission: 
 
 - All 11 runs ended with `OK` by themselves. No process was left, and `async` in the pilot ended with 0 callbacks alive. Every run that read frames negotiated YUY2 640x480 30/1 fps.
 - **The loss of 17 `EtwRegistration` handles per round does not happen on this PC.** The camera is the same, so the camera alone does not cause it. The two PCs also differ in Windows version, driver version and hardware. Windows 10 is the likely difference, but this comparison does not prove it.
-- **Which of COM and Media Foundation prevents the loss is still open.** Without a loss here, the runs with only COM cannot show it. They must be repeated on the second PC.
+- Which of COM and Media Foundation prevents the loss could not be seen here, because nothing is lost. The second PC showed it, see the next section.
 - The camera's power state, read from outside about three times a second, went to D0 in each round and back to D3 after it. With COM and Media Foundation kept started and 10 s of rest after a round, the camera stayed in D3 for the whole rest. So keeping them started does not keep the camera on.
 
 This is not the test H2 itself, which uses `capture_probe` and also judges the rate. H2 stays **not passed**.
+
+### H2 on Windows 10: only COM is enough
+
+On the second PC (Windows 10 Pro 22H2, build 19045, driver `usbvideo` 10.0.19041.7940) on 2026-12-30 at 23:33, run by the Author with the kit from `testkit/h2_compare`. It is the same program as on Windows 11 (`lifecycle_check.exe`, SHA-256 `b33d409c...`), the same camera (`VID_1BD1&PID_284F`) and the same series `Compare`. The library was the one **before** the change described below.
+
+| What repeats, 20 rounds, from round 5 on | Started for each round | Only COM kept started | COM and Media Foundation kept started |
+|---|---|---|---|
+| Plain MF: create the camera source, shut it down (`open`) | **+255**, all `EtwRegistration` | 0 | 0 |
+| The library (`library`) | **+255**, all `EtwRegistration` | 0 | 0 |
+
+- 7 of 7 runs are valid, all 122 camera starts worked, and no process was left. All 11 checksums match. ChatGPT checked the results independently and came to the same numbers.
+- **Keeping only COM started is enough.** Media Foundation may be started and shut down in every round.
+- With only COM kept, the camera's power state still went back to D3 between the rounds. The run with 10 s of rest had both kept started, and the camera stayed in D3 for the whole rest. A long rest with only COM kept has not been measured.
+- Which Windows component registers the handles is still unknown.
+
+The logs are in `out/lifecycle/2026-12-30_233308_Compare_Win10_second_PC`, with the archive as it came from that PC. They are not in Git.
+
+### What the library does now
+
+Since 2026-12-31, a capture keeps COM started from its first camera start until it is given up. Each session still starts and ends COM and Media Foundation itself. See "Keeping COM started" in [DEVELOPMENT.md](DEVELOPMENT.md). This is tested with fake cameras only.
+
+**H2 stays not passed** until this changed library has run on the Windows 10 PC: the `Compare` series, where `library` must now stay within the limit without help from the test program, and then H2 itself with `capture_probe`. The limits for handles and for the rate (80 %) are unchanged, so H2 can still miss the rate limit there.
 
 ## Commands for the next tests
 

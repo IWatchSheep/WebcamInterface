@@ -16,6 +16,7 @@ namespace {
 
 constexpr std::int32_t kBackendFailure = static_cast<std::int32_t>(0x80004005U);
 constexpr std::int32_t kInvalidArgument = static_cast<std::int32_t>(0x80070057U);
+constexpr std::int32_t kOutOfMemory = static_cast<std::int32_t>(0x8007000EU);
 constexpr std::int32_t kProtocolFailure = static_cast<std::int32_t>(0x8004A001U);
 // A stop that takes longer than this names the step it is waiting for.
 constexpr auto kSlowStop = std::chrono::seconds{1};
@@ -477,22 +478,31 @@ struct CaptureService::Impl {
         if (!platform) {
             throw std::invalid_argument("CaptureService requires a backend platform.");
         }
-        reaper = std::thread([this]() { reaper_loop(); });
+        reaper = std::thread([this]() {
+            reaper_loop();
+            std::lock_guard lock(service_gate);
+            reaper_finished = true;
+        });
     }
 
     ~Impl() {
-        {
-            std::lock_guard lock(service_gate);
+        static_cast<void>(close());
+        if (reaper.joinable()) {
+            reaper.join();
+        }
+    }
+
+    [[nodiscard]] bool close() noexcept {
+        std::lock_guard lock(service_gate);
+        if (!shutting_down) {
             shutting_down = true;
             if (active) {
                 std::lock_guard session_lock(active->gate);
                 accept_stop_locked(*active);
             }
+            reaper_changed.notify_all();
         }
-        reaper_changed.notify_all();
-        if (reaper.joinable()) {
-            reaper.join();
-        }
+        return reaper_finished;
     }
 
     static void accept_stop_locked(SessionControl& control) noexcept {
@@ -976,7 +986,55 @@ struct CaptureService::Impl {
         catalog.state = outcome;
     }
 
+    // Makes sure the reaper thread holds what the platform keeps between sessions. False ends the
+    // session: it never ran, so there is nothing to clean up, and the next start tries again.
+    [[nodiscard]] bool prepare_reaper(
+        SessionControl& control, const NativeDevice& device, std::unique_ptr<ThreadRuntime>& lasting) {
+        {
+            std::lock_guard lock(control.gate);
+            if (lasting || control.stop_accepted) {
+                return true; // The owner sees the stop itself.
+            }
+        }
+        NativeStatus status = NativeStatus::success();
+        try {
+            lasting = platform->prepare_thread(device, status);
+        } catch (const std::bad_alloc&) {
+            status.succeeded = false;
+            status.native_code = kOutOfMemory;
+        } catch (...) {
+            status.succeeded = false;
+            status.native_code = kBackendFailure;
+        }
+        if (status.succeeded) {
+            return true;
+        }
+        std::lock_guard lock(control.gate);
+        if (!control.user_stop) {
+            control.set_failure_locked(status.native_code, status.message.empty()
+                ? std::string_view{"The camera system could not be started."}
+                : std::string_view{status.message});
+        }
+        control.cleanup_confirmed = true;
+        return false;
+    }
+
+    void run_owner_thread(PendingStart& next) {
+        try {
+            std::thread owner([this, &next]() { run_owner(next.control, next.device, next.options); });
+            owner.join();
+        } catch (const std::exception&) {
+            // The owner never ran, so no native resource exists.
+            mark_failure(*next.control, kBackendFailure, "Unable to create the capture owner thread.");
+            std::lock_guard lock(next.control->gate);
+            next.control->cleanup_confirmed = true;
+        }
+    }
+
     void reaper_loop() {
+        // Given up when this thread ends, after its last session and without holding a lock, because
+        // it may wait for the system. If a session never ends, neither does this thread.
+        std::unique_ptr<ThreadRuntime> lasting;
         for (;;) {
             PendingStart next;
             bool enumerate{};
@@ -1009,14 +1067,8 @@ struct CaptureService::Impl {
                 continue;
             }
 
-            try {
-                std::thread owner([this, &next]() { run_owner(next.control, next.device, next.options); });
-                owner.join();
-            } catch (const std::exception&) {
-                // The owner never ran, so no native resource exists.
-                mark_failure(*next.control, kBackendFailure, "Unable to create the capture owner thread.");
-                std::lock_guard lock(next.control->gate);
-                next.control->cleanup_confirmed = true;
+            if (prepare_reaper(*next.control, next.device, lasting)) {
+                run_owner_thread(next);
             }
 
             std::lock_guard service_lock(service_gate);
@@ -1053,6 +1105,7 @@ struct CaptureService::Impl {
     std::shared_ptr<SessionControl> active;
     std::deque<PendingStart> start_queue;
     bool shutting_down{};
+    bool reaper_finished{};
     std::thread reaper;
 };
 
@@ -1061,8 +1114,13 @@ CaptureService::CaptureService(std::shared_ptr<BackendPlatform> platform)
 
 CaptureService::~CaptureService() = default;
 
+bool CaptureService::close() noexcept { return impl_->close(); }
+
 BackendResult<std::uint64_t> CaptureService::begin_enumeration() {
     std::lock_guard lock(impl_->service_gate);
+    if (impl_->shutting_down) {
+        return {std::nullopt, NativeStatus::failure(kBackendFailure, "Capture service is shutting down.")};
+    }
     if (impl_->catalog.state == CatalogState::in_progress) {
         return {std::nullopt, NativeStatus::failure(
             kInvalidArgument, "Device enumeration is already in progress.")};

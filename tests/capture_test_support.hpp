@@ -19,33 +19,7 @@
 
 namespace backend_test {
 
-// Lets a thread hang until the test releases it.
-class Hold {
-public:
-    void wait() {
-        std::unique_lock lock(gate_);
-        entered_ = true;
-        changed_.notify_all();
-        changed_.wait(lock, [this]() { return released_; });
-    }
-    void release() {
-        std::lock_guard lock(gate_);
-        released_ = true;
-        changed_.notify_all();
-    }
-    [[nodiscard]] bool entered() {
-        std::lock_guard lock(gate_);
-        return entered_;
-    }
-
-private:
-    std::mutex gate_;
-    std::condition_variable changed_;
-    bool entered_{};
-    bool released_{};
-};
-
-enum class Stage { none, listing, opening, reading, flushing, releasing, closing, shutting_down };
+enum class Stage { none, listing, preparing, opening, reading, flushing, releasing, closing, shutting_down, giving_back };
 
 // What the test pattern does when it is asked to list itself.
 enum class PatternAnswer { accept, refuse, fail_to_allocate };
@@ -70,6 +44,8 @@ struct CameraScript {
     std::atomic<int> opened{};
     std::atomic<int> closed{};
     std::atomic<int> last_opened{}; // 1 or 2
+    std::atomic<int> prepared{};    // What the platform keeps between sessions, and gives back later
+    std::atomic<int> given_back{};
     std::atomic<PatternAnswer> pattern{PatternAnswer::accept};
     std::string name{"Fake camera"};
     std::string second_name; // Empty means the same name
@@ -146,6 +122,20 @@ private:
     int sent_{};
 };
 
+class ScriptedLasting final : public ThreadRuntime {
+public:
+    explicit ScriptedLasting(std::shared_ptr<CameraScript> script) : script_(std::move(script)) {
+        ++script_->prepared;
+    }
+    ~ScriptedLasting() override {
+        script_->reach(Stage::giving_back);
+        ++script_->given_back;
+    }
+
+private:
+    std::shared_ptr<CameraScript> script_;
+};
+
 class ScriptedPlatform final : public BackendPlatform {
 public:
     explicit ScriptedPlatform(std::shared_ptr<CameraScript> script) : script_(std::move(script)) {}
@@ -187,6 +177,10 @@ public:
                     device(script_->second_name.empty() ? script_->name : script_->second_name, L"two")},
             NativeStatus::success()};
     }
+    [[nodiscard]] std::unique_ptr<ThreadRuntime> prepare_thread(const NativeDevice&, NativeStatus&) override {
+        script_->reach(Stage::preparing);
+        return std::make_unique<ScriptedLasting>(script_);
+    }
     [[nodiscard]] std::unique_ptr<NativeCaptureSession> create_session(
         const NativeDevice& device, const CaptureOptions&, NativeStatus& status) override {
         ++script_->opened;
@@ -222,6 +216,7 @@ public:
     [[nodiscard]] std::optional<SourceFrame> take_latest() override { return real_->take_latest(); }
     [[nodiscard]] bool finished() const noexcept override { return real_->finished(); }
     [[nodiscard]] bool permanently_failed() const noexcept override { return real_->permanently_failed(); }
+    [[nodiscard]] bool close() noexcept override { return real_->close(); }
 
 private:
     std::shared_ptr<CameraScript> script_;

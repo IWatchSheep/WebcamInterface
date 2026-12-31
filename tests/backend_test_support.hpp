@@ -6,10 +6,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -51,6 +53,32 @@ void wait_until(Predicate predicate, const char* failure) {
     }
 }
 
+// Lets a thread hang until the test releases it.
+class Hold {
+public:
+    void wait() {
+        std::unique_lock lock(gate_);
+        entered_ = true;
+        changed_.notify_all();
+        changed_.wait(lock, [this]() { return released_; });
+    }
+    void release() {
+        std::lock_guard lock(gate_);
+        released_ = true;
+        changed_.notify_all();
+    }
+    [[nodiscard]] bool entered() {
+        std::lock_guard lock(gate_);
+        return entered_;
+    }
+
+private:
+    std::mutex gate_;
+    std::condition_variable changed_;
+    bool entered_{};
+    bool released_{};
+};
+
 // Destroying a service waits for cleanup, possibly forever. When a check fails, or when a test
 // expects cleanup to stay unconfirmed, the service is deliberately left alive until process exit.
 class TestService {
@@ -67,6 +95,7 @@ public:
 
     void keep_until_process_exit() noexcept { static_cast<void>(service_.release()); }
     void destroy() { service_.reset(); }
+    [[nodiscard]] bool close() { return service_->close(); }
 
     [[nodiscard]] auto begin_enumeration() { return service_->begin_enumeration(); }
     [[nodiscard]] auto catalog() const { return service_->catalog(); }

@@ -87,6 +87,7 @@ struct FakeBehavior {
     bool allow_catalog{};
     bool catalog_entered{};
     std::function<void(CaptureCallbacks&)> during_flush;
+    std::function<std::unique_ptr<ThreadRuntime>(const NativeDevice&, NativeStatus&)> prepare;
     bool owner_must_stay{};
     bool initialize_entered{};
     bool read_entered{};
@@ -345,6 +346,11 @@ public:
             return {std::nullopt, NativeStatus::failure(-7, "Injected catalog failure.")};
         }
         return {state_->catalog, NativeStatus::success()};
+    }
+
+    [[nodiscard]] std::unique_ptr<ThreadRuntime> prepare_thread(
+        const NativeDevice& device, NativeStatus& status) override {
+        return state_->prepare ? state_->prepare(device, status) : nullptr;
     }
 
     [[nodiscard]] std::unique_ptr<NativeCaptureSession> create_session(
@@ -1454,6 +1460,214 @@ void test_pattern_stop_race() {
 
 // Reading the clock before waiting for the state could make the newest frame look like it came
 // from the future.
+// What a fake platform keeps on the service's thread, and who started and ended it.
+struct LastingLog {
+    std::mutex gate;
+    std::vector<std::thread::id> started;
+    std::vector<std::thread::id> ended;
+    std::shared_ptr<Hold> hold_end;
+
+    [[nodiscard]] std::size_t starts() { std::lock_guard lock(gate); return started.size(); }
+    [[nodiscard]] std::size_t ends() { std::lock_guard lock(gate); return ended.size(); }
+};
+
+class LoggedLasting final : public ThreadRuntime {
+public:
+    explicit LoggedLasting(std::shared_ptr<LastingLog> log) : log_(std::move(log)) {
+        std::lock_guard lock(log_->gate);
+        log_->started.push_back(std::this_thread::get_id());
+    }
+    ~LoggedLasting() override {
+        if (log_->hold_end) {
+            log_->hold_end->wait();
+        }
+        std::lock_guard lock(log_->gate);
+        log_->ended.push_back(std::this_thread::get_id());
+    }
+
+private:
+    std::shared_ptr<LastingLog> log_;
+};
+
+void wait_for_running(TestService& service) {
+    wait_until([&service]() { return service.snapshot().state == CaptureState::running; },
+        "The session did not run.");
+}
+
+void run_and_stop(TestService& service, DeviceToken token) {
+    const auto id = service.start(token);
+    CHECK(id);
+    wait_for_running(service);
+    CHECK(service.stop(*id.value).succeeded);
+    wait_for_state(service, CaptureState::idle, "The session did not stop.");
+}
+
+void test_lasting_sessions() {
+    auto state = std::make_shared<FakeBehavior>();
+    auto log = std::make_shared<LastingLog>();
+    state->prepare = [log](const NativeDevice&, NativeStatus&) { return std::make_unique<LoggedLasting>(log); };
+    TestService service(std::make_shared<FakePlatform>(state));
+    const auto token = enumerate_devices(service).devices.front().token;
+    CHECK_EQ(log->starts(), 0U);
+    for (int round = 0; round < 20; ++round) {
+        run_and_stop(service, token);
+    }
+    static_cast<void>(enumerate_devices(service));
+    CHECK_EQ(log->starts(), 1U);
+    CHECK_EQ(log->ends(), 0U);
+    CHECK(log->started.front() != state->owner_thread);
+    CHECK(log->started.front() != std::this_thread::get_id());
+    service.destroy();
+    CHECK(log->ended == log->started); // Once, on the same thread
+
+    // A service that never started a camera has nothing to give back.
+    TestService unused(std::make_shared<FakePlatform>(state));
+    static_cast<void>(enumerate_devices(unused));
+    unused.destroy();
+    CHECK_EQ(log->starts(), 1U);
+}
+
+void test_lasting_failures() {
+    auto state = std::make_shared<FakeBehavior>();
+    auto log = std::make_shared<LastingLog>();
+    std::atomic<int> answer{};
+    state->prepare = [log, &answer](const NativeDevice&, NativeStatus& status) -> std::unique_ptr<ThreadRuntime> {
+        switch (answer.load()) {
+        case 0: status = NativeStatus::failure(-21, "Injected preparation failure."); return {};
+        case 1: status = NativeStatus::failure(-22, {}); return {};
+        case 2: throw std::bad_alloc{};
+        case 3: return {}; // Needs nothing
+        default: return std::make_unique<LoggedLasting>(log);
+        }
+    };
+    TestService service(std::make_shared<FakePlatform>(state));
+    const auto token = enumerate_devices(service).devices.front().token;
+    for (const int code : {-21, -22, static_cast<int>(0x8007000EU)}) {
+        CHECK(service.start(token));
+        wait_for_state(service, CaptureState::error, "The failure was not reported.");
+        CHECK_EQ(service.snapshot().native_code, code);
+        CHECK(!service.snapshot().message.empty());
+        CHECK(!state->initialize_entered); // No camera work was tried.
+        ++answer;
+    }
+    run_and_stop(service, token);
+    CHECK_EQ(log->starts(), 0U);
+    ++answer;
+    run_and_stop(service, token);
+    CHECK_EQ(log->starts(), 1U);
+    service.destroy();
+    CHECK(log->ended == log->started);
+}
+
+// Stop and close while the platform is still preparing. The caller never waits.
+void test_lasting_stop_while_preparing() {
+    for (const bool fails : {false, true}) {
+        for (const bool close : {false, true}) {
+            auto state = std::make_shared<FakeBehavior>();
+            auto log = std::make_shared<LastingLog>();
+            auto hold = std::make_shared<Hold>();
+            state->prepare = [=](const NativeDevice&, NativeStatus& status) -> std::unique_ptr<ThreadRuntime> {
+                hold->wait();
+                if (fails) {
+                    status = NativeStatus::failure(-23, "Injected late failure.");
+                    return {};
+                }
+                return std::make_unique<LoggedLasting>(log);
+            };
+            TestService service(std::make_shared<FakePlatform>(state));
+            const auto id = start_service(service);
+            wait_until([&]() { return hold->entered(); }, "Preparation did not begin.");
+            const auto begin = MonotonicClock::now();
+            if (close) {
+                CHECK(!service.close());
+            } else {
+                CHECK(service.stop(id).succeeded);
+            }
+            CHECK(MonotonicClock::now() - begin < 1s);
+            CHECK(service.snapshot().state == CaptureState::stopping);
+            CHECK(!service.snapshot().cleanup_confirmed);
+            hold->release();
+            wait_for_state(service, CaptureState::idle, "The stop did not finish."); // Not an error
+            CHECK(!state->initialize_entered);
+            service.destroy();
+            CHECK_EQ(log->starts(), fails ? 0U : 1U);
+            CHECK(log->ended == log->started);
+        }
+    }
+}
+
+void test_lasting_close() {
+    auto state = std::make_shared<FakeBehavior>();
+    auto log = std::make_shared<LastingLog>();
+    log->hold_end = std::make_shared<Hold>();
+    state->prepare = [log](const NativeDevice&, NativeStatus&) { return std::make_unique<LoggedLasting>(log); };
+    TestService service(std::make_shared<FakePlatform>(state));
+    const auto token = enumerate_devices(service).devices.front().token;
+    const auto id = service.start(token);
+    CHECK(id);
+    wait_for_running(service);
+    CHECK(!service.close()); // Stops the running session first.
+    wait_until([&]() { return log->hold_end->entered(); }, "Giving back did not begin.");
+    CHECK_EQ(state->source_shutdown_calls, 1U);
+    CHECK_EQ(state->finish_calls, 1U);
+
+    // It hangs now. Every call still answers at once, and nothing new is accepted.
+    const auto begin = MonotonicClock::now();
+    CHECK(!service.close());
+    CHECK(service.snapshot().state == CaptureState::idle);
+    CHECK(service.snapshot().cleanup_confirmed); // The camera itself is closed.
+    CHECK(!service.start(token));
+    CHECK(!service.begin_enumeration());
+    CHECK(service.catalog().state == CatalogState::ready);
+    CHECK(MonotonicClock::now() - begin < 1s);
+    log->hold_end->release();
+    wait_until([&]() { return service.close(); }, "Closing did not finish.");
+    CHECK(log->ended == log->started);
+    service.destroy();
+
+    // Without a session there is nothing to wait for.
+    TestService unused(std::make_shared<FakePlatform>(state));
+    wait_until([&]() { return unused.close(); }, "An unused service did not close.");
+
+    // A session whose cleanup is not proven keeps everything it may still need.
+    auto stuck_state = std::make_shared<FakeBehavior>();
+    auto stuck_log = std::make_shared<LastingLog>();
+    stuck_state->fail_source_shutdown = true;
+    stuck_state->prepare = [stuck_log](const NativeDevice&, NativeStatus&) {
+        return std::make_unique<LoggedLasting>(stuck_log);
+    };
+    TestService stuck(std::make_shared<FakePlatform>(stuck_state));
+    const auto stuck_id = start_service(stuck);
+    wait_for_running(stuck);
+    CHECK(stuck.stop(stuck_id).succeeded);
+    check_unconfirmed(stuck);
+    CHECK(!stuck.close());
+    std::this_thread::sleep_for(100ms);
+    CHECK(!stuck.close());
+    CHECK_EQ(stuck_log->starts(), 1U);
+    CHECK_EQ(stuck_log->ends(), 0U);
+    stuck.keep_until_process_exit();
+}
+
+// The test pattern never makes the platform keep anything. A camera behind it does.
+void test_lasting_pattern() {
+    auto state = std::make_shared<FakeBehavior>();
+    auto log = std::make_shared<LastingLog>();
+    state->prepare = [log](const NativeDevice&, NativeStatus&) { return std::make_unique<LoggedLasting>(log); };
+    auto platform = std::make_shared<PreviewPlatform>(std::make_shared<FakePlatform>(state));
+    platform->set_cameras_included(true);
+    TestService service(platform);
+    const auto devices = enumerate_devices(service).devices;
+    run_and_stop(service, devices.back().token);
+    CHECK_EQ(log->starts(), 0U);
+    run_and_stop(service, devices.front().token);
+    run_and_stop(service, devices.back().token);
+    CHECK_EQ(log->starts(), 1U);
+    CHECK_EQ(log->ends(), 0U);
+    service.destroy();
+    CHECK(log->ended == log->started);
+}
+
 void test_snapshot_clock() {
     auto state = std::make_shared<FakeBehavior>();
     ReadPlan plan;
@@ -1514,7 +1728,12 @@ int main(int argc, char** argv) {
         TestCase{"PATTERN.PreviewPlatform", test_preview_platform},
         TestCase{"PATTERN.WithoutCameras", test_pattern_without_cameras},
         TestCase{"PATTERN.StopRace", test_pattern_stop_race},
-        TestCase{"TC68.SnapshotClock", test_snapshot_clock}
+        TestCase{"TC68.SnapshotClock", test_snapshot_clock},
+        TestCase{"LASTING.Sessions", test_lasting_sessions},
+        TestCase{"LASTING.Failures", test_lasting_failures},
+        TestCase{"LASTING.StopWhilePreparing", test_lasting_stop_while_preparing},
+        TestCase{"LASTING.Close", test_lasting_close},
+        TestCase{"LASTING.Pattern", test_lasting_pattern}
     };
     return run_tests(tests, argc, argv);
 }

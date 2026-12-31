@@ -240,6 +240,11 @@ BackendResult<std::vector<NativeDevice>> PreviewPlatform::enumerate_video_device
     return result;
 }
 
+std::unique_ptr<ThreadRuntime> PreviewPlatform::prepare_thread(
+    const NativeDevice& device, NativeStatus& status) {
+    return device.symbolic_link == kTestPatternLink ? nullptr : cameras_->prepare_thread(device, status);
+}
+
 std::unique_ptr<NativeCaptureSession> PreviewPlatform::create_session(
     const NativeDevice& device, const CaptureOptions& options, NativeStatus& status) {
     if (device.symbolic_link != kTestPatternLink) {

@@ -52,6 +52,16 @@ bool Capture::finished() noexcept {
     return sources_finished();
 }
 
+bool Capture::close() noexcept {
+    std::lock_guard lock(gate_);
+    bool closed{true};
+    for (const auto& source : sources_) {
+        // Every source is asked, so none has to wait for another one.
+        closed = (!source || source->close()) && closed;
+    }
+    return closed;
+}
+
 SourceStatus Capture::enumerate(bool include_cameras, std::uint64_t& catalog_id) {
     std::lock_guard lock(gate_);
     if (!sources_finished()) {
@@ -429,13 +439,18 @@ void CaptureRuntime::clean_up_forever() noexcept {
         }
         // Only this thread unlinks, and new captures are added in front, so "link" stays valid
         // while the registry is unlocked. A slow answer then delays nobody else.
-        bool removed{};
+        bool progress{};
         for (auto* capture = retired_; capture != nullptr;) {
             lock.unlock();
             const bool finished = capture->finished();
+            // Closing may hang in the system, so it happens on the capture's own threads. Its camera
+            // is already free for others, and it stays counted until it has closed.
+            const bool closed = finished && capture->close();
             lock.lock();
+            progress = progress || (finished && !capture->closing_);
+            capture->closing_ = finished;
             auto* const next = capture->next_retired_;
-            if (finished) {
+            if (closed) {
                 auto** link = &retired_;
                 while (*link != capture) {
                     link = &(*link)->next_retired_;
@@ -450,13 +465,13 @@ void CaptureRuntime::clean_up_forever() noexcept {
                 captures_.fetch_sub(1);
                 lock.lock();
                 --retired_count_;
-                removed = true;
+                progress = true;
             }
             capture = next;
         }
         if (retired_ != nullptr) {
             // A stuck capture is asked less and less often. Any change starts over.
-            if (removed || retired_count_ != seen) {
+            if (progress || retired_count_ != seen) {
                 wait = first_wait;
             }
             seen = retired_count_;

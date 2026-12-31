@@ -23,6 +23,9 @@ public:
     [[nodiscard]] NativeStatus device_availability(const NativeDevice& device) const noexcept override;
     // If the cameras cannot be listed, returns the test pattern alone with a warning message.
     BackendResult<std::vector<NativeDevice>> enumerate_video_devices() override;
+    // Nothing for the test pattern.
+    [[nodiscard]] std::unique_ptr<ThreadRuntime> prepare_thread(
+        const NativeDevice& device, NativeStatus& status) override;
     [[nodiscard]] std::unique_ptr<NativeCaptureSession> create_session(
         const NativeDevice& device,
         const CaptureOptions& options,

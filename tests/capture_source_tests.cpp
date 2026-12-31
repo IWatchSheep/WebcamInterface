@@ -185,7 +185,7 @@ void test_camera_permit() {
         wait_until([&]() { return static_cast<bool>(try_start(*a, list_a, 0)); }, "The permit was not freed.");
         stop_and_wait(*a);
     }
-    for (const auto stage : {Stage::listing, Stage::opening, Stage::reading, Stage::flushing,
+    for (const auto stage : {Stage::listing, Stage::preparing, Stage::opening, Stage::reading, Stage::flushing,
              Stage::releasing, Stage::closing, Stage::shutting_down}) {
         auto script = std::make_shared<CameraScript>();
         auto& runtime = new_runtime(scripted_config(script));
@@ -198,7 +198,7 @@ void test_camera_permit() {
             const auto catalog = list(*stuck, true);
             script->hang_at = stage;
             static_cast<void>(start(*stuck, catalog, 0));
-            if (stage != Stage::opening && stage != Stage::reading) {
+            if (stage != Stage::preparing && stage != Stage::opening && stage != Stage::reading) {
                 CHECK(wait_for_frame(*stuck) != nullptr);
                 stuck->stop();
             }
@@ -284,6 +284,7 @@ public:
     [[nodiscard]] std::optional<SourceFrame> take_latest() override { return std::nullopt; }
     [[nodiscard]] bool finished() const noexcept override { return true; } // Looks idle all the time
     [[nodiscard]] bool permanently_failed() const noexcept override { return false; }
+    [[nodiscard]] bool close() noexcept override { return true; }
 
 private:
     SourceKind kind_;
@@ -379,6 +380,7 @@ public:
         end();
         return answer;
     }
+    [[nodiscard]] bool close() noexcept override { return true; }
 
 private:
     void end() const noexcept {
@@ -571,6 +573,60 @@ void test_giving_up() {
     wait_until([&]() { return mixed.retired_count() == 0; }, "The last capture was not destroyed.");
 }
 
+// The system does not answer when a capture gives back what it kept between sessions. Its camera is
+// closed by then. Only this capture may stay behind, and nobody may wait for it.
+void test_stuck_giving_back() {
+    for (const bool stopped_before : {true, false}) {
+        auto script = std::make_shared<CameraScript>();
+        auto& runtime = new_runtime(scripted_config(script));
+        auto* const stuck = new_capture(runtime);
+        auto* const other = new_capture(runtime);
+        auto* const listed = new_capture(runtime);
+        static_cast<void>(list(*listed, true));
+        const auto catalog = list(*stuck, true);
+        CHECK_EQ(script->prepared.load(), 0); // Listing needs nothing lasting.
+        for (int round = 0; round < 3; ++round) {
+            static_cast<void>(start(*stuck, catalog, 0));
+            CHECK(wait_for_frame(*stuck) != nullptr);
+            if (stopped_before || round < 2) {
+                stop_and_wait(*stuck);
+            }
+        }
+        CHECK_EQ(script->prepared.load(), 1);
+        CHECK_EQ(script->given_back.load(), 0);
+
+        script->hang_at = Stage::giving_back;
+        auto begin = MonotonicClock::now();
+        if (stopped_before) {
+            CHECK(runtime.try_destroy(stuck));
+        } else {
+            runtime.retire(stuck);
+        }
+        CHECK(MonotonicClock::now() - begin < 750ms);
+        wait_until([&]() { return script->hold.entered(); }, "Giving back did not begin.");
+        script->hang_at = Stage::none;
+
+        // The camera is free, and other captures start, stop and are destroyed as usual.
+        begin = MonotonicClock::now();
+        const auto other_catalog = list(*other, true);
+        static_cast<void>(start(*other, other_catalog, 0));
+        CHECK(wait_for_frame(*other) != nullptr);
+        stop_and_wait(*other);
+        CHECK(runtime.try_destroy(other));
+        CHECK(runtime.try_destroy(listed));
+        wait_until([&]() { return runtime.retired_count() == 1; }, "The other captures were not destroyed.");
+        CHECK(MonotonicClock::now() - begin < 3s);
+        CHECK_EQ(script->prepared.load(), 2);
+        CHECK_EQ(script->given_back.load(), 1);
+        std::this_thread::sleep_for(100ms);
+        CHECK_EQ(runtime.retired_count(), 1U); // Still counted, because it is not proven to be closed.
+
+        script->hold.release();
+        wait_until([&]() { return runtime.retired_count() == 0; }, "The released capture was not destroyed.");
+        CHECK_EQ(script->given_back.load(), 2);
+    }
+}
+
 void test_limits_and_startup() {
     auto config = scripted_config(std::make_shared<CameraScript>());
     auto pin = std::make_shared<std::atomic<int>>(-3);
@@ -667,7 +723,7 @@ void leave_stuck_camera() {
             const auto catalog = list(*capture, true);
             script->hang_at = stage;
             static_cast<void>(start(*capture, catalog, 0));
-            if (stage != Stage::opening) {
+            if (stage != Stage::preparing && stage != Stage::opening) {
                 CHECK(wait_for_frame(*capture) != nullptr);
                 capture->stop();
             }
@@ -677,6 +733,26 @@ void leave_stuck_camera() {
             runtime.retire(capture);
         }
     }
+}
+
+// The same for a capture that hangs while it gives back what it kept, and for one that still keeps it.
+void leave_stuck_giving_back() {
+    auto script = std::make_shared<CameraScript>();
+    auto& runtime = new_runtime(scripted_config(script));
+    for (const bool give_up : {false, true}) {
+        auto* const capture = new_capture(runtime);
+        const auto catalog = list(*capture, true);
+        static_cast<void>(start(*capture, catalog, 0));
+        CHECK(wait_for_frame(*capture) != nullptr);
+        stop_and_wait(*capture);
+        if (give_up) {
+            script->hang_at = Stage::giving_back;
+            CHECK(runtime.try_destroy(capture));
+            wait_until([&]() { return script->hold.entered(); }, "Giving back did not begin.");
+        }
+    }
+    CHECK_EQ(script->prepared.load(), 2);
+    CHECK_EQ(script->given_back.load(), 0);
 }
 
 } // namespace
@@ -694,13 +770,16 @@ int main(int argc, char** argv) {
         TestCase{"RUNTIME.HeldFrames", test_held_frames},
         TestCase{"RUNTIME.FrameCounts", test_frame_counts},
         TestCase{"RUNTIME.GivingUp", test_giving_up},
+        TestCase{"RUNTIME.StuckGivingBack", test_stuck_giving_back},
         TestCase{"RUNTIME.LimitsAndStartup", test_limits_and_startup},
         TestCase{"RUNTIME.ParallelCalls", test_parallel_calls},
         TestCase{"EXIT.Listing", leave_stuck_camera<Stage::listing>},
+        TestCase{"EXIT.Preparing", leave_stuck_camera<Stage::preparing>},
         TestCase{"EXIT.Opening", leave_stuck_camera<Stage::opening>},
         TestCase{"EXIT.Flushing", leave_stuck_camera<Stage::flushing>},
         TestCase{"EXIT.Releasing", leave_stuck_camera<Stage::releasing>},
-        TestCase{"EXIT.Closing", leave_stuck_camera<Stage::closing>}
+        TestCase{"EXIT.Closing", leave_stuck_camera<Stage::closing>},
+        TestCase{"EXIT.GivingBack", leave_stuck_giving_back}
     };
     return run_tests(tests, argc, argv);
 }

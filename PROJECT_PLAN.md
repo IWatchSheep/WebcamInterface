@@ -6,6 +6,8 @@ Later on 2026-12-30: ChatGPT reviewed the whole package and approved the archite
 
 Later on 2026-12-30: H1 to H11 were run on the second PC with Windows 10. ChatGPT reviewed the results: H2 is a real failure (17 handles per camera start) and is being investigated. The 80 % rate limit stays. Work happens on `development/second-pc`.
 
+2026-12-31: The comparison on both PCs showed that keeping only COM started prevents the loss on Windows 10. ChatGPT recommends this simple solution instead of the earlier proposal A1, which also kept Media Foundation started. It is written and tested with fake cameras. **H2 is not passed** until the changed library has run with the real camera.
+
 2026-12-29: The eight milestones and decisions D1 to D4 are approved with refinements, which are included here. Milestone 3 does not start before the results of Milestone 2 have been reviewed and approved.
 
 ## 1. Direction
@@ -36,7 +38,7 @@ WebcamInterface is an independent C++20 webcam library with a plain C interface.
 | # | Milestone | Needs | State |
 |---|---|---|---|
 | 1 | Review fixes | | Done, not committed yet |
-| 2 | Real webcam validation on Windows | 1, permission for each camera test | H1 to H7 run on the second PC. H1, H2 and H7 miss the rate limit by a little, H2 also keeps 17 handles per start, H5 timing open. See `docs/HARDWARE_TESTS.md` |
+| 2 | Real webcam validation on Windows | 1, permission for each camera test | H1 to H7 run on the second PC. H1, H2 and H7 miss the rate limit by a little, H2 also kept 17 handles per start: a change is written, but not yet tested with the camera. H5 timing open. See `docs/HARDWARE_TESTS.md` |
 | 3 | Viewer: first window with the test pattern | 2 reviewed and approved | Written, automatic tests pass. Display scaling not judged by eye |
 | 4 | Viewer: cameras, errors and settings | 3 | Written, automatic tests pass. H8, H9 and H11 passed by hand on the second PC, H10 provisional |
 | 5 | SDK 1.0 for Windows | 4 | Written, automatic tests pass. H12 (a PC without Visual Studio) not run, not published |

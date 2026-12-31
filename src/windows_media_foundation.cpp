@@ -1087,6 +1087,27 @@ struct ActivationArray {
     }
 };
 
+// Keeps COM started on one thread. On Windows 10, starting it again for every camera session costs
+// 17 handles each time (test H2). Sessions still start COM and Media Foundation themselves.
+class LastingCom final : public ThreadRuntime {
+public:
+    explicit LastingCom(std::shared_ptr<MediaFoundationApi> api) noexcept : api_(std::move(api)) {}
+    ~LastingCom() override {
+        if (started_) {
+            api_->co_uninitialize();
+        }
+    }
+    [[nodiscard]] HRESULT start() noexcept {
+        const HRESULT hr = api_->co_initialize();
+        started_ = SUCCEEDED(hr); // S_FALSE needs its CoUninitialize too.
+        return hr;
+    }
+
+private:
+    std::shared_ptr<MediaFoundationApi> api_;
+    bool started_{};
+};
+
 class MediaFoundationPlatform final : public BackendPlatform {
 public:
     explicit MediaFoundationPlatform(std::shared_ptr<MediaFoundationApi> api) : api_(std::move(api)) {
@@ -1150,6 +1171,18 @@ public:
             return {std::nullopt, cleanup_failure(shutdown_hr, "Catalog MFShutdown")};
         }
         return result;
+    }
+
+    [[nodiscard]] std::unique_ptr<ThreadRuntime> prepare_thread(
+        const NativeDevice& device, NativeStatus& status) override {
+        static_cast<void>(device);
+        // Allocated first, so nothing can fail between the start and its owner.
+        auto com = std::make_unique<LastingCom>(api_);
+        if (const HRESULT hr = com->start(); FAILED(hr)) {
+            status = native_failure(hr, "CoInitializeEx for the capture");
+            return {};
+        }
+        return com;
     }
 
     [[nodiscard]] std::unique_ptr<NativeCaptureSession> create_session(

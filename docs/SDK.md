@@ -40,6 +40,10 @@ Configure your project with `-DCMAKE_PREFIX_PATH=<folder of this SDK>`. The fold
 
 Without CMake, add `include` to the include folders, link `lib/webcam_interface.lib`, and put the DLL beside your program.
 
+## Starting a camera again and again
+
+Keep one `wc_capture` and call `wc_start` and `wc_stop` on it as often as you like. On Windows 10, creating a new one for every start may cost a few system handles each time.
+
 ## What stays the same
 
 - The version of the interface is `WC_ABI_VERSION`. It is separate from the version of the SDK. SDK 1.0 has interface 1.1.

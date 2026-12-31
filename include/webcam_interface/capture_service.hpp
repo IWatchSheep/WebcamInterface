@@ -219,6 +219,16 @@ public:
     [[nodiscard]] virtual bool owner_must_remain_alive() const noexcept = 0;
 };
 
+// What a platform keeps ready on one thread between sessions. Destroying it gives that up, and may
+// wait for the system.
+class ThreadRuntime {
+public:
+    ThreadRuntime() = default;
+    ThreadRuntime(const ThreadRuntime&) = delete;
+    ThreadRuntime& operator=(const ThreadRuntime&) = delete;
+    virtual ~ThreadRuntime() = default;
+};
+
 class BackendPlatform {
 public:
     virtual ~BackendPlatform() = default;
@@ -232,6 +242,16 @@ public:
     }
     // A success may carry a warning in its status message.
     virtual BackendResult<std::vector<NativeDevice>> enumerate_video_devices() = 0;
+    // Called on the service's own lasting thread before a session starts, until it returns an
+    // object. The service keeps that object for all later sessions and destroys it on the same
+    // thread when it closes. Nothing, with "status" left alone, means this device needs none. A
+    // failure ends only this session and must leave nothing behind.
+    [[nodiscard]] virtual std::unique_ptr<ThreadRuntime> prepare_thread(
+        const NativeDevice& device, NativeStatus& status) {
+        static_cast<void>(device);
+        static_cast<void>(status);
+        return {};
+    }
     [[nodiscard]] virtual std::unique_ptr<NativeCaptureSession> create_session(
         const NativeDevice& device,
         const CaptureOptions& options,
@@ -273,7 +293,13 @@ public:
     explicit CaptureService(std::shared_ptr<BackendPlatform> platform);
     CaptureService(const CaptureService&) = delete;
     CaptureService& operator=(const CaptureService&) = delete;
+    // Waits until close() would return true, possibly forever.
     ~CaptureService();
+
+    // Asks the service to stop and to give up what its platform keeps between sessions. Never waits.
+    // Afterwards nothing can be listed or started. True once destruction no longer has to wait for
+    // the system; otherwise call again later.
+    [[nodiscard]] bool close() noexcept;
 
     // Queues enumeration and returns its request ID without waiting for any native call.
     // Poll catalog() for the outcome. Start and further enumeration are busy until it finishes.

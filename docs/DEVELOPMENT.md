@@ -27,6 +27,7 @@ Rules the code follows:
 - Only one capture can use cameras at a time. Others are told "busy" at once. The test pattern never needs the permit.
 - A listing request is either refused, and then changes nothing, or accepted, and then the new list counts. If the cameras accepted but the test pattern did not, the list is ready without the pattern and its status says why. A ready list with a status is a warning. Only `WC_CATALOG_FAILED` means that nothing could be listed.
 - If Windows' media system does not shut down properly, cameras stay blocked until the program restarts.
+- COM stays started on Windows from a capture's first camera start until the capture is given up. See [Keeping COM started](#keeping-com-started).
 - Locks are taken in one order: capture, registry, `CaptureService`, session. Nothing waits for a camera or a thread while holding the registry lock.
 
 ## Build options
@@ -88,7 +89,7 @@ cmake --build build-asan --parallel
 ASAN_OPTIONS=detect_leaks=0 ctest --test-dir build-asan -E "SDK|DLL.Exports" --output-on-failure
 ```
 
-Leaks are not checked, because some tests leave a capture behind on purpose. The `SDK` and `DLL.Exports` tests expect a normal build. Use `-fsanitize=thread` to look for data races.
+Leaks are not checked, because some tests leave a capture behind on purpose. The `SDK` and `DLL.Exports` tests expect a normal build. Use `-fsanitize=thread` to look for data races, with `TSAN_OPTIONS=report_thread_leaks=0` for the same reason.
 
 The viewer needs care with `-fsanitize=thread`, because Qt from Ubuntu is not built for it. A program with one Qt button or list and nothing of this project already crashes there, so set `QT_STYLE_OVERRIDE=windows`. Qt's own threads are then reported as races. A suppression file with `called_from_lib:libQt6Core.so` (the same for `Gui` and `Widgets`) and `thread:libQt6Core.so` hides these and keeps the ones in this project visible. Tests that need 30 pictures per second fail when the computer is too slow for the sanitizer.
 
@@ -122,9 +123,26 @@ tools\lifecycle_series.ps1 -Series Compare -CameraPermission # Short comparison 
 
 **`async` compared with the library.** The same: one read at a time, issued and awaited by the thread that owns the reader, the same reader settings, frame memory locked and unlocked, then `Flush`, waiting for `OnFlush` and for running callbacks, releasing the reader and the callback, waiting until the callback object is gone, and only then `IMFMediaSource::Shutdown`. Different: frames are not converted to RGBA, the buffer is always locked with `Lock`, while the library uses `Lock2DSize` when the buffer offers it, no freshness or format-change handling, and there is no `CaptureService`, catalogue or C interface around it. A difference in handles between `async` and `library` points to those parts.
 
-`TOOL.LifecyclePattern` and `MF.RepeatedSessionsKeepHandles` repeat the check without a camera in the normal tests.
+`TOOL.LifecyclePattern` and `MF.RepeatedSessionsKeepHandles` repeat the check without a camera in the normal tests. `LASTING`, `MF.LastingCom` and `RUNTIME.StuckGivingBack` check that COM is kept and given back properly.
 
 [Sysinternals Handle](https://learn.microsoft.com/sysinternals/downloads/handle) (`handle64 -s -p PID`) gives a second opinion from outside the process. Without administrator rights it cannot name all types.
+
+## Keeping COM started
+
+On Windows 10, every camera session costs 17 handles if nothing keeps COM started between sessions, with or without this library (test H2 in [HARDWARE_TESTS.md](HARDWARE_TESTS.md)). Keeping COM started prevents this. Media Foundation does not have to stay started.
+
+- **Who.** The reaper thread of each `CaptureService`, which lives as long as the service and does nothing else with COM. It calls `CoInitializeEx` before the first camera session, and `CoUninitialize` once, on the same thread, after its last session. `S_FALSE` is balanced like `S_OK`.
+- **When not.** Listing and the test pattern never start it.
+- **Sessions are unchanged.** The owner thread still calls `CoInitializeEx`, `MFStartup`, `MFShutdown` and `CoUninitialize` for itself.
+- **If it fails,** nothing is left to undo. That start ends with the error, and the next one tries again.
+- **Stuck sessions.** If a session's cleanup is not proven, the reaper never gets to `CoUninitialize`, so COM stays under everything still in use.
+- **If `CoUninitialize` hangs,** only that capture stays behind. The cleanup thread asks `ICaptureSource::close()` again and again and never waits. The capture stays in `wc_retired_count()` and keeps one of the 16 places. Its camera is already closed and free for other captures. The process can end at any time.
+
+The platform decides what is kept: `BackendPlatform::prepare_thread` returns a `ThreadRuntime`, or nothing, as on Linux.
+
+**What this means for programs.** Use one capture for repeated camera sessions, as the viewer and `capture_probe` do. On Windows 10, a new capture for every session should still cost the handles, unless the program or another capture keeps COM started. While any thread keeps COM started this way, threads of the program that never started COM count as part of the multithreaded apartment. Before, that was so only during a session. A thread can still choose its own kind with `CoInitializeEx`.
+
+This replaces an earlier proposal ("A1") that also kept Media Foundation started. It was never built.
 
 ## The interface
 
@@ -162,11 +180,11 @@ pwsh -NoProfile -File .\verify_transfer.ps1
 ## How the DLL ends safely
 
 - **Staying loaded.** The first `wc_create` keeps the DLL loaded until the process ends, so a late callback never runs freed code.
-- **Giving up a capture.** `wc_try_destroy` and `wc_retire` hand it to a cleanup thread. That thread destroys it once it has finished, and never touches one that has not.
+- **Giving up a capture.** `wc_try_destroy` and `wc_retire` hand it to a cleanup thread. Once the capture has finished, that thread asks it to close, and destroys it when it has. It never waits for one, and never touches one that has not finished.
 - **Stuck cameras.** If a driver never answers, its capture stays in memory until the process ends. The process can still end at any time.
 - **Process-wide data** is built in static storage and never destroyed, because a stuck thread may still use it at exit.
 
-If you use the C++ classes directly, all of this is up to you. Destroying a `CaptureService` waits until the system has released the camera, possibly forever.
+If you use the C++ classes directly, all of this is up to you. Destroying a `CaptureService` waits until the system has released the camera and COM has closed, possibly forever. Call `close()` until it returns true to avoid the wait.
 
 ## Tested with
 

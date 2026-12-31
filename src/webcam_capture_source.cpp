@@ -204,6 +204,8 @@ public:
         return !platform_->availability().succeeded || !service_.cleanup().listing_cleanup_confirmed;
     }
 
+    [[nodiscard]] bool close() noexcept override { return service_.close(); }
+
 private:
     [[nodiscard]] SourceStatus unavailable() const {
         auto status = failure(platform_->availability(),

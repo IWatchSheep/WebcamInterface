@@ -272,6 +272,11 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
             PATTERN.WithoutCameras
             PATTERN.StopRace
             TC68.SnapshotClock
+            LASTING.Sessions
+            LASTING.Failures
+            LASTING.StopWhilePreparing
+            LASTING.Close
+            LASTING.Pattern
         )
         # It makes 6000 stops, which takes long on a busy computer. Each stop has its own 3 s limit.
         set_tests_properties(PATTERN.StopRace PROPERTIES TIMEOUT 180)
@@ -292,6 +297,12 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
                 MF.TC76.MfShutdownFailure
                 MF.TC76.OwnerThread
                 MF.RepeatedSessionsKeepHandles
+                MF.LastingCom.Sessions
+                MF.LastingCom.Failures
+                MF.LastingCom.StopDuringStart
+                MF.LastingCom.SeveralServices
+                MF.LastingCom.RealCom
+                MF.LastingCom.Exit
                 MF.TC76.WaitsForEarlierCapture
                 MF.TC109.YuvFrames
                 MF.TC100.DeclaredStride
@@ -348,13 +359,16 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
             RUNTIME.HeldFrames
             RUNTIME.FrameCounts
             RUNTIME.GivingUp
+            RUNTIME.StuckGivingBack
             RUNTIME.LimitsAndStartup
             RUNTIME.ParallelCalls
             EXIT.Listing
+            EXIT.Preparing
             EXIT.Opening
             EXIT.Flushing
             EXIT.Releasing
             EXIT.Closing
+            EXIT.GivingBack
         )
         target_link_libraries(webcam_capture_source_tests PRIVATE webcam_capture_runtime)
 
