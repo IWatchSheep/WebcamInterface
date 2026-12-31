@@ -1140,7 +1140,8 @@ int run(const Arguments& arguments, int argc, wchar_t** argv) {
     print_handle_types(titles, columns, 6, 0);
 
     bool certain = true;
-    for (const auto* census : {&before, &after_setup, &judged, &last}) {
+    // The final census belongs here too: conclusions about cleanup rest on it.
+    for (const auto* census : {&before, &after_setup, &judged, &last, &at_end}) {
         if (!census->types_certain) {
             certain = false;
             std::cout << "Uncertain measurement: " << census->problem << '\n';

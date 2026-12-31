@@ -96,15 +96,21 @@ foreach ($run in $runs) {
     $process = [Diagnostics.Process]::Start($start)
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $stopped = $false
+    $outputOpen = $true
     $line = $process.StandardOutput.ReadLineAsync()
-    while ($true) {
+    while ($outputOpen) {
+        # The deadline is checked on every pass, also while output keeps coming.
+        if (-not $stopped -and $clock.Elapsed.TotalSeconds -gt $run.Limit) {
+            try { $process.Kill($true) } catch { }
+            $stopped = $true
+            $killedAt = $clock.Elapsed.TotalSeconds
+        }
+        # After a kill, output is awaited for at most 10 more seconds.
+        if ($stopped -and $clock.Elapsed.TotalSeconds -gt $killedAt + 10) { break }
         if ($line.Wait(200)) {
-            if ($null -eq $line.Result) { break }
+            if ($null -eq $line.Result) { $outputOpen = $false; break }
             Add-Content $file $line.Result
             $line = $process.StandardOutput.ReadLineAsync()
-        } elseif (-not $stopped -and $clock.Elapsed.TotalSeconds -gt $run.Limit) {
-            $process.Kill($true)
-            $stopped = $true
         }
     }
     $ended = $process.WaitForExit(10000)
@@ -114,9 +120,11 @@ foreach ($run in $runs) {
     $verdict = (Get-Content $file | Where-Object { $_ -in 'OK', 'FAILED', 'UNCERTAIN' } | Select-Object -Last 1)
     $result = "Run ${number} $($run.Name): verdict $verdict, exit code $code, $([int]$clock.Elapsed.TotalSeconds) s, ended by itself $(-not $stopped), processes left $left"
     if ($stopped) { $result += ", STOPPED BY THE TIME LIMIT" }
+    if ($outputOpen) { $result += ", OUTPUT NOT CLOSED" }
+    if ($verdict -cne 'OK') { $result += ", VERDICT NOT OK" }
     Add-Content $file $result
     $result | Tee-Object $summary -Append
-    if ($stopped -or -not $ended -or $code -ne 0 -or $left -ne 0) {
+    if ($stopped -or -not $ended -or $code -ne 0 -or $left -ne 0 -or $verdict -cne 'OK' -or $outputOpen) {
         $good = $false
         "The series stops here, so nothing is started after a problem." | Tee-Object $summary -Append
         break
