@@ -154,6 +154,19 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
         if(MSVC)
             target_compile_options(camera_rate_check PRIVATE /W4 /WX /permissive- /EHsc)
         endif()
+
+        # Repeats parts of a capture's life and counts handles by type, with and without this library
+        # (test H2). Not part of the SDK.
+        add_executable(lifecycle_check tools/lifecycle_check.cpp tools/handle_census.cpp)
+        if(MINGW)
+            target_link_options(lifecycle_check PRIVATE -municode)
+        endif()
+        target_link_libraries(lifecycle_check PRIVATE webcam_interface Mf Mfplat Mfreadwrite Mfuuid Ole32 ntdll)
+        target_compile_features(lifecycle_check PRIVATE cxx_std_20)
+        set_target_properties(lifecycle_check PROPERTIES CXX_EXTENSIONS OFF)
+        if(MSVC)
+            target_compile_options(lifecycle_check PRIVATE /W4 /WX /permissive- /EHsc)
+        endif()
     endif()
 
     foreach(target IN ITEMS webcam_capture_runtime webcam_interface capture_probe)
@@ -278,6 +291,7 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
                 MF.TC74.UnpluggedCamera
                 MF.TC76.MfShutdownFailure
                 MF.TC76.OwnerThread
+                MF.RepeatedSessionsKeepHandles
                 MF.TC76.WaitsForEarlierCapture
                 MF.TC109.YuvFrames
                 MF.TC100.DeclaredStride
@@ -415,6 +429,15 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
                 "-DPROBE=$<TARGET_FILE:camera_rate_check>" "-DARGUMENTS=--seconds;5"
                 -DEXPECTED_CODE=1 "-DEXPECTED_TEXT=Without a name, no camera is used"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_probe.cmake")
+            # A camera mode without a camera's name must only explain itself.
+            add_test(NAME TOOL.LifecycleNeedsName COMMAND ${CMAKE_COMMAND}
+                "-DPROBE=$<TARGET_FILE:lifecycle_check>" "-DARGUMENTS=--mode;async"
+                -DEXPECTED_CODE=2 "-DEXPECTED_TEXT=With the camera called exactly NAME"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_probe.cmake")
+            # Starting and stopping the test pattern again and again must not cost handles (H2).
+            add_test(NAME TOOL.LifecyclePattern COMMAND lifecycle_check
+                --mode pattern --cycles 40 --frames 5 --settle 100 --from 10 --max-growth 4)
+            set_tests_properties(TOOL.LifecycleNeedsName TOOL.LifecyclePattern PROPERTIES TIMEOUT 120)
         endif()
         add_test(NAME DLL.LoadAndUnload COMMAND webcam_module_tests $<TARGET_FILE:webcam_interface>)
         set_tests_properties(DLL.LoadAndUnload PROPERTIES TIMEOUT 40)

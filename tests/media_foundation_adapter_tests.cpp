@@ -844,6 +844,39 @@ void test_mf_shutdown_failure() {
     CHECK_EQ(catalog_world->startups.load(), 1);
 }
 
+// Test H2 on the second PC gained 17 handles with every new start of a real camera. Here the whole
+// session runs again and again with fake Media Foundation calls, so only this library's own threads,
+// events and objects remain, and they must not grow.
+void test_repeated_sessions_keep_handles() {
+    auto world = std::make_shared<World>();
+    world->samples = {make_sample({linear(join({kRow0, kRow1}))})};
+    TestService service(platform_for(world));
+    const auto handles = []() {
+        DWORD count{};
+        CHECK(GetProcessHandleCount(GetCurrentProcess(), &count));
+        return count;
+    };
+    const auto session = [&world, &service]() {
+        world->reads = 0; // The previous session has stopped, so nothing reads now.
+        CHECK(capture_one(world, service));
+    };
+    // The first rounds may start lasting things, for example the service's own threads.
+    for (int round = 0; round < 5; ++round) {
+        session();
+    }
+    const auto before = handles();
+    for (int round = 0; round < 50; ++round) {
+        session();
+    }
+    const auto after = handles();
+    CHECK_EQ(world->sources.load(), 55);
+    // A loss of one handle per session would add 50. A little room is left for Windows' own thread pool.
+    if (after > before + 4) {
+        throw TestFailure("Handles grew from " + std::to_string(before) + " to " + std::to_string(after) +
+            " in 50 sessions.");
+    }
+}
+
 void test_owner_thread_only() {
     auto world = std::make_shared<World>();
     world->samples = {make_sample({linear(join({kRow0, kRow1}))})};
@@ -1248,6 +1281,7 @@ int main(int argc, char** argv) {
         TestCase{"MF.TC74.UnpluggedCamera", test_unplugged_camera},
         TestCase{"MF.TC76.MfShutdownFailure", test_mf_shutdown_failure},
         TestCase{"MF.TC76.OwnerThread", test_owner_thread_only},
+        TestCase{"MF.RepeatedSessionsKeepHandles", test_repeated_sessions_keep_handles},
         TestCase{"MF.TC76.WaitsForEarlierCapture", test_waits_for_earlier_capture},
         TestCase{"MF.TC109.YuvFrames", test_yuv_frames},
         TestCase{"MF.TC100.DeclaredStride", test_declared_stride},

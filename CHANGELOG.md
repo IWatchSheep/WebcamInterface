@@ -14,6 +14,7 @@
 
 - New: Webcam Viewer, a window for cameras and the test pattern.
 - New: `camera_rate_check` finds out why a camera is slower than it offers. Windows only, not in the SDK.
+- New: `lifecycle_check` repeats parts of a capture's life and counts handles by type, with and without this library. Windows only, not in the SDK.
 - New: a test kit for trying the finished packages on another PC.
 - `capture_probe` can repeat a capture (`--repeat`), wait for an unplugged camera (`--wait-for-return`), prints handles and memory, and judges their growth in runs over 15 minutes. It never starts another camera with the same name.
 - `capture_probe` chooses a camera only by its exact name.

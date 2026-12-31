@@ -59,6 +59,15 @@ To check memory use, add these options when configuring. `DLL.ExportsAndDependen
 "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /EHsc /fsanitize=address /Zi" "-DCMAKE_C_FLAGS=/DWIN32 /D_WINDOWS /fsanitize=address /Zi"
 ```
 
+The test programs then need `clang_rt.asan_dynamic-x86_64.dll`. Outside a Developer PowerShell, Windows cannot find it and shows a "System Error" box for each test. Put the compiler's folder in front of the search path for that window only, with the version you have:
+
+```powershell
+$env:PATH = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025\bin\Hostx64\x64;$env:PATH"
+ctest --test-dir build-asan -C Release -j 3 --output-on-failure
+```
+
+This file belongs to the compiler and is never part of the SDK or the viewer: `DLL.ExportsAndDependencies` refuses it in a normal build.
+
 To test only the portable parts:
 
 ```powershell
@@ -86,6 +95,22 @@ The viewer needs care with `-fsanitize=thread`, because Qt from Ubuntu is not bu
 `DLL.LoadAndUnload` replaces `dlopen` to prove that nothing starts when the library cannot be kept loaded.
 
 To try it without a camera, load the kernel's virtual one with `sudo modprobe vivid n_devs=1`, then run `capture_probe --camera vivid --assume-progressive`. `v4l2-ctl -d /dev/video0 -c disconnect=1` unplugs it.
+
+## Finding lost handles
+
+`lifecycle_check` (Windows only, not in the SDK) repeats one part of a capture's life and counts the process's handles by type, its threads and its memory after every round. It reads only its own process, so it needs no administrator rights. It was written for test H2, where each new start of a camera kept 17 handles.
+
+| Mode | What repeats | Camera |
+|---|---|---|
+| `pattern` | The library with the test pattern: start, frames, stop, confirmed cleanup | None |
+| `com-mf` | COM and Media Foundation started and shut down | None |
+| `list`, `library-list` | Listing the cameras, with plain Media Foundation or with the library | Listed, not turned on |
+| `open`, `sync`, `async` | Plain Media Foundation, without this library: open and close the camera; read synchronously; read with a callback, the same settings, Flush and Shutdown as the library | **Turned on**, chosen with `--camera "NAME"` |
+| `library` | The library, like `capture_probe --repeat` | **Turned on**, chosen with `--camera "NAME"` |
+
+`--persistent-mf` keeps COM and Media Foundation started for the whole run. `--from` and `--max-growth` judge the growth after the first rounds, which may start things that are kept on purpose. Run each mode in a new process, so the results can be compared. `TOOL.LifecyclePattern` and `MF.RepeatedSessionsKeepHandles` repeat this check without a camera in the normal tests.
+
+[Sysinternals Handle](https://learn.microsoft.com/sysinternals/downloads/handle) (`handle64 -s -p PID`) gives a second opinion from outside the process. Without administrator rights it cannot name all types.
 
 ## The interface
 
@@ -124,5 +149,7 @@ If you use the C++ classes directly, all of this is up to you. Destroying a `Cap
 ## Tested with
 
 Windows 11, Visual Studio 2026 (MSVC 14.52), Windows SDK 10.0.26100 and CMake 4.5. Viewer with Qt 6.12.1.
+
+Windows 10 Pro 22H2 on a second PC: the same Visual Studio, SDK and CMake. Library, SDK and example built and tested there on 2026-12-30. The viewer from the package, not built there yet.
 
 Ubuntu 26.04.1 in an emulated PC (QEMU), GCC 15.2, Clang 21.1, CMake 4.2, libjpeg-turbo and Qt from Ubuntu.
