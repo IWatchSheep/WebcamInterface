@@ -62,7 +62,7 @@ How the Windows ZIP meets them:
 
 | Duty | How |
 |---|---|
-| Licence texts | Folder `licenses`, with those of the parts Qt took from other projects |
+| Licence texts | Folder `licenses`, with those of the parts Qt took from other projects. `tools/check_packages.ps1` follows Qt's own list and fails if one is missing |
 | Notice | The **About** button and `NOTICE.txt` |
 | Source | `qtbase-everywhere-src-6.12.1.tar.xz` must be offered **beside the ZIP, in the same release**. SHA-256 `cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53`, equal to the one Qt names |
 | Replaceable | Separate DLLs. The viewer's own source is public |

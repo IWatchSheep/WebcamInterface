@@ -1,6 +1,6 @@
 # Webcam Interface
 
-A library that reads live webcam video on Windows, and on Linux as an early version. It is written in C++20 and offers a plain C interface in one DLL, so C, C++ and most other languages can use it. It does not depend on any game engine.
+A library that reads live webcam video on Windows, and on Linux as an experimental version. It is written in C++20 and offers a plain C interface in one DLL, so C, C++ and most other languages can use it. It does not depend on any game engine.
 
 - Lists your cameras and starts or stops the one you choose
 - Reads YUY2, NV12, MJPEG and RGB32 video through Windows Media Foundation, or V4L2 on Linux
@@ -20,7 +20,9 @@ A library that reads live webcam video on Windows, and on Linux as an early vers
 
 ## Build it
 
-You need 64-bit Windows 11, [CMake](https://cmake.org/download/) 4.2 or newer, and Visual Studio 2026 with the **Desktop development with C++** tools. Open PowerShell in the project folder and run:
+Windows 11 is the main system. Windows 10 (Pro 22H2) was tested on one PC. Linux is experimental until it has been tested on a real PC with a real camera.
+
+You need 64-bit Windows, [CMake](https://cmake.org/download/) 4.2 or newer, and Visual Studio 2026 with the **Desktop development with C++** tools. Open PowerShell in the project folder and run:
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 18 2026" -A x64

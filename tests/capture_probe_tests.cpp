@@ -5,6 +5,7 @@
 #include "capture_test_support.hpp"
 #include "process_runtime.hpp"
 
+#include <functional>
 #include <sstream>
 
 namespace {
@@ -36,6 +37,25 @@ Outcome probe(const std::vector<std::string>& arguments) {
     std::cout.rdbuf(old);
     std::cout << text.str();
     return {code, text.str()};
+}
+
+// What the system would report. The real watch is tested by TOOL.DeviceWatch.
+bool g_watch_works = true;
+bool g_watch_exists = true;
+std::function<std::vector<DeviceEvent>()> g_events = []() { return std::vector<DeviceEvent>{}; };
+
+const std::string kCameraLink = R"(\\?\usb#vid_1bd1&pid_284f&mi_00#7&1&0&0000#{camera})";
+const std::string kUsbLink = R"(\\?\usb#vid_1bd1&pid_284f#serial#{usb})";
+
+// Asked for the first time when the camera is gone. It then came back `ago` earlier.
+void camera_returned(std::chrono::milliseconds ago) {
+    g_events = [ago, came = std::optional<std::chrono::steady_clock::time_point>{}]() mutable {
+        if (!came) {
+            came = std::chrono::steady_clock::now() - ago;
+        }
+        return std::vector<DeviceEvent>{{false, true, kCameraLink, *came - std::chrono::seconds{1}},
+            {true, true, kCameraLink, *came}};
+    };
 }
 
 void use_two_names() {
@@ -142,10 +162,13 @@ void test_return() {
     g_script->unplug_after_frames = 20;
     g_script->listings_until_return = 3;
     g_script->refuse_before_return = true;
+    camera_returned(std::chrono::milliseconds{0});
     const auto result = probe({"--camera", "Left camera", "--seconds", "9", "--wait-for-return"});
     CHECK_EQ(result.code, EXIT_SUCCESS);
     CHECK(result.text.find("Reported as lost") != std::string::npos);
-    CHECK(result.text.find("Listed again after") != std::string::npos);
+    CHECK(result.text.find("limit 15000 ms: MET") != std::string::npos);
+    CHECK(result.text.find("including your own time") != std::string::npos);
+    CHECK(result.text.find("vid_") == std::string::npos); // It may hold a serial number
     CHECK_EQ(g_script->opened.load(), 2);
     // Nobody unplugs it.
     CHECK(probe({"--camera", "Left camera", "--seconds", "1", "--wait-for-return"})
@@ -158,6 +181,77 @@ void test_return() {
         .failed_with("capture_probe [--cameras]"));
 }
 
+// The library needs too long, or nobody knows how long: the camera works again, but the test is not passed.
+Outcome unplug_and_return() {
+    use_two_names();
+    g_script->frames = 1'000'000;
+    g_script->frame_interval_ms = 5;
+    g_script->identity_kind = IdentityKind::place;
+    g_script->unplug_after_frames = 20;
+    g_script->listings_until_return = 2;
+    const auto result = probe({"--camera", "Left camera", "--seconds", "9", "--wait-for-return"});
+    CHECK_EQ(g_script->opened.load(), 2);
+    CHECK_EQ(count(result.text, "First frame:"), 2U);
+    return result;
+}
+
+void test_late_return() {
+    camera_returned(std::chrono::seconds{16});
+    CHECK(unplug_and_return().failed_with("limit 15000 ms: NOT MET"));
+}
+
+void test_unnoticed_return() {
+    CHECK(unplug_and_return().failed_with("ARRIVAL NOT MEASURED"));
+}
+
+void test_return_without_watch() {
+    // A system without such notices, as Linux for now, says so and does not invent a number.
+    g_watch_exists = false;
+    const auto unknown = unplug_and_return();
+    CHECK_EQ(unknown.code, EXIT_SUCCESS);
+    CHECK(unknown.text.find("is not measured on this system") != std::string::npos);
+    CHECK(unknown.text.find("MET") == std::string::npos);
+    // A refusal is noticed before the camera is turned on.
+    g_watch_exists = true;
+    g_watch_works = false;
+    CHECK(probe({"--camera", "Left camera", "--wait-for-return"}).failed_with("cannot be timed"));
+    CHECK_EQ(g_script->opened.load(), 2);
+}
+
+void test_find_return() {
+    using std::chrono::milliseconds;
+    const std::chrono::steady_clock::time_point zero{};
+    const auto at = [zero](int ms, bool arrived, bool camera, const std::string& link) {
+        return DeviceEvent{arrived, camera, link, zero + milliseconds{ms}};
+    };
+    const auto find = [](std::vector<DeviceEvent> events) { return find_return(events); };
+    CHECK(!find({}));
+    CHECK(!find({at(1, false, true, kCameraLink)}));                                    // Still away
+    CHECK(!find({at(1, true, true, kCameraLink)}));                                     // Was never removed
+    CHECK(!find({at(1, false, false, kUsbLink), at(2, true, false, kUsbLink)}));        // Not known to be a camera
+    // The USB device is reported first, so the time begins there.
+    const auto usual = find({at(10, false, true, kCameraLink), at(11, false, false, kUsbLink),
+        at(5000, true, false, kUsbLink), at(5300, true, true, kCameraLink)});
+    CHECK(usual && usual->first == zero + milliseconds{5000} && usual->camera == zero + milliseconds{5300});
+    CHECK_EQ(usual->arrivals, 1);
+    // Others do not count: the same model in another port, another model, and a mouse.
+    const std::string other_port = R"(\\?\usb#vid_1bd1&pid_284f&mi_00#7&2&0&0000#{camera})";
+    const auto others = find({at(10, false, true, kCameraLink), at(11, false, false, kUsbLink),
+        at(20, true, false, R"(\\?\usb#vid_1bd1&pid_284f#other#{usb})"), at(30, true, true, other_port),
+        at(35, false, false, R"(\\?\usb#vid_046d&pid_c077#1#{usb})"), at(40, true, false, R"(\\?\usb#vid_046d&pid_c077#1#{usb})"),
+        at(5000, true, true, kCameraLink)});
+    CHECK(others && others->first == zero + milliseconds{5000});
+    // A loose plug: the last arrival counts, and it is said.
+    const auto loose = find({at(10, false, true, kCameraLink), at(100, true, true, kCameraLink),
+        at(200, false, true, kCameraLink), at(900, true, true, kCameraLink)});
+    CHECK(loose && loose->first == zero + milliseconds{900});
+    CHECK_EQ(loose->arrivals, 2);
+    // A camera that is not on USB
+    const std::string pci = R"(\\?\pci#ven_8086#1#{camera})";
+    const auto built_in = find({at(1, false, true, pci), at(7, true, true, pci)});
+    CHECK(built_in && built_in->first == zero + milliseconds{7});
+}
+
 // Another camera with the same name is never turned on in place of the one that was unplugged.
 void test_stranger() {
     use_two_names();
@@ -167,10 +261,11 @@ void test_stranger() {
     g_script->listings_until_return = 2;
     g_script->listings_of_stranger = 3;
     g_script->identity_kind = IdentityKind::place;
+    camera_returned(std::chrono::milliseconds{0});
     const auto result = probe({"--camera", "Left camera", "--seconds", "9", "--wait-for-return"});
     CHECK_EQ(result.code, EXIT_SUCCESS);
     CHECK(result.text.find("Use the same port again.") != std::string::npos);
-    CHECK(result.text.find("It stays off.") < result.text.find("Listed again after"));
+    CHECK(result.text.find("It stays off.") < result.text.find("Listed again "));
     CHECK_EQ(g_script->opened.load(), 2);
     CHECK_EQ(g_script->last_opened.load(), 1); // Not the stranger, which would be 2
     // Without an identity it does not even begin.
@@ -257,6 +352,18 @@ webcam_interface::CaptureRuntime& webcam_interface::process_runtime() {
     return runtime;
 }
 
+namespace {
+struct FakeWatch final : DeviceWatch {
+    [[nodiscard]] std::vector<DeviceEvent> events() const override { return g_events(); }
+};
+} // namespace
+
+bool can_watch_devices() { return g_watch_exists; }
+
+std::unique_ptr<DeviceWatch> watch_devices() {
+    return g_watch_exists && g_watch_works ? std::make_unique<FakeWatch>() : nullptr;
+}
+
 int main(int argc, char** argv) {
     const TestCase tests[] = {
         TestCase{"PROBE.WorkingCamera", test_working_camera},
@@ -266,6 +373,10 @@ int main(int argc, char** argv) {
         TestCase{"PROBE.ShortenedName", test_shortened_name},
         TestCase{"PROBE.Repeat", test_repeat},
         TestCase{"PROBE.Return", test_return},
+        TestCase{"PROBE.LateReturn", test_late_return},
+        TestCase{"PROBE.UnnoticedReturn", test_unnoticed_return},
+        TestCase{"PROBE.ReturnWithoutWatch", test_return_without_watch},
+        TestCase{"PROBE.FindReturn", test_find_return},
         TestCase{"PROBE.Stranger", test_stranger},
         TestCase{"PROBE.LongRun", test_long_run},
         TestCase{"PROBE.Closing", test_closing},

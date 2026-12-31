@@ -4,14 +4,23 @@ Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force results | Out-Null
 $file = "results\check_pc_$(Get-Date -Format 'yyyy-MM-dd_HHmmss').txt"
 
-$bad = 0
+# Not Get-FileHash: when it is missing or fails, a file must count as bad and not be passed over.
+function Get-Sha256([string]$path) {
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot $path)))) -replace '-'
+    } catch { 'could not be read' }
+}
+$bad = 0; $checked = 0
 $text = @(foreach ($line in Get-Content SHA256SUMS.txt) {
     $hash, $name = $line -split '  ', 2
+    $checked++
     if (-not (Test-Path -LiteralPath $name)) { $bad++; "  MISSING: $name" }
     # You are meant to fill in the checklist, so it may differ
-    elseif ((Get-FileHash -LiteralPath $name).Hash -ne $hash -and $name -ne 'HARDWARE_CHECKLIST.md') { $bad++; "  CHANGED: $name" }
+    elseif ((Get-Sha256 $name) -ne $hash -and $name -ne 'HARDWARE_CHECKLIST.md') { $bad++; "  CHANGED: $name" }
 })
-$out = @("Checksums: $(if ($bad) { 'FAILED' } else { 'OK' })") + $text
+if ($checked -eq 0) { $bad++; $text = @('  SHA256SUMS.txt is empty or missing') }
+$out = @("Checksums: $(if ($bad) { 'FAILED' } else { "OK, $checked files" })") + $text
 
 $system = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 $info = Get-CimInstance Win32_ComputerSystem

@@ -129,6 +129,26 @@ tools\lifecycle_series.ps1 -Series Compare -CameraPermission # Short comparison 
 
 [Sysinternals Handle](https://learn.microsoft.com/sysinternals/downloads/handle) (`handle64 -s -p PID`) gives a second opinion from outside the process. Without administrator rights it cannot name all types.
 
+## Timing a returned camera
+
+Test H5 allows 15 seconds from plugging a camera in until the library lists it. `capture_probe --wait-for-return` gets the start of that time from Windows (`CM_Register_Notification` in `tools/device_watch.cpp`) and not from the library or from its own request.
+
+- It watches cameras (`KSCATEGORY_VIDEO_CAMERA`, `KSCATEGORY_VIDEO`) and USB devices, and begins before the camera is turned on. If Windows refuses, the camera stays off.
+- Only a device that was removed during the test counts. The time begins with the first notice about the camera or the USB device it is part of. If several fit, the earliest counts. If the connection was loose, the last arrival counts, and the probe says so.
+- The probe judges the limit itself. Without a notice it prints `ARRIVAL NOT MEASURED` and fails. Whether the camera works again is still tested and printed.
+
+**How uncertain the time is**
+
+| Part | Effect |
+|---|---|
+| From the plug touching the port to Windows' first notice: detecting, resetting and reading the device, and loading its driver, which takes longer the first time | Not included, and not visible to a program. The time looks **shorter** than it is |
+| Delivery of the notice to the probe | The time looks slightly shorter |
+| The list is asked for again every 0.1 s, and one listing takes a moment itself | The time looks **longer** than it is |
+
+The time since the probe's request is printed as well. It includes the person, so if it is under 15 seconds, the limit is met whatever the uncertainty is, unless the camera was plugged in before the request.
+
+Checked so far: the evaluation with made-up notices (`PROBE.LateReturn`, `UnnoticedReturn`, `ReturnWithoutWatch`, `FindReturn`), and that watching begins and ends without losing handles (`TOOL.DeviceWatch`). **A real notice needs a camera that is really unplugged and has not been seen yet.** On Linux the time is not measured.
+
 ## Keeping COM started
 
 On Windows 10, every camera session costs 17 handles if nothing keeps COM started between sessions, with or without this library (test H2 in [HARDWARE_TESTS.md](HARDWARE_TESTS.md)). Keeping COM started prevents this. Media Foundation does not have to stay started. Confirmed with the real camera on 2026-12-31: the library alone loses no handles over 20 sessions, while plain Media Foundation still loses 17 for each.
@@ -170,6 +190,20 @@ cmake -DBUILD=build -DOUTPUT=out/release -P tools/make_testkit.cmake
 ```
 
 The second command collects the kit for tests on another PC from the finished ZIPs. Its texts and scripts are in `testkit`.
+
+**Development preview of the SDK,** for the Author's own projects before the release. It is refused if the library's code has uncommitted changes. `PREVIEW.txt` names the commits and the library's SHA-256:
+
+```powershell
+cmake -DBUILD=build -DOUTPUT=out/preview -DPREVIEW=1 -P tools/make_sdk.cmake
+```
+
+**Check all packages.** This compares checksums, the library in every package, what each program needs, licence texts, the Qt files and the Qt source:
+
+```powershell
+pwsh -NoProfile -File tools/check_packages.ps1 -Qt C:/Qt/6.12.1/msvc2022_64
+```
+
+If the library's code did not change, build in the same folder as before. The library is then not linked again and stays exactly the file that was tested with the camera. `-Library SHA256` checks that.
 
 ## Moving work to another PC
 

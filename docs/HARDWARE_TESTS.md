@@ -90,7 +90,7 @@ Run by the Author with ChatGPT, using the test kit `WebcamInterface-TestKit-1.0.
 | H2 | 20 rounds in one process and one in a new process, all `OK`, 23.46 to 23.95 fps | **Not passed.** Exactly 17 more handles after every round from the second on: 255 from round 5 to 20, limit 10. Memory +0.17 MB, within the limit. Rate 78.2 to 79.8 %, limit 80 %. See "H2: handles" below |
 | H3 | While another program used the camera: `0xC00D3704` with a message within 216 ms, closed. After that program was closed, H1 passed (apart from the rate) | Passed |
 | H4 | Three times: reported as lost 48, 50 and 68 ms after the last frame, `0xC00D3EA2` (`MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED`), stopped after 200 to 237 ms | Passed |
-| H5 | Three times listed again and started in the same process: listed after 15.5, 4.8 and 20.1 s, first frame after 336 to 346 ms | Works 3 of 3 times. **Timing open:** the time starts when the probe asks for the camera to be plugged in, so it includes the Author's own delay. The 15 s limit stays. The probe should measure from Windows' arrival notice |
+| H5 | Three times listed again and started in the same process: listed after 15.5, 4.8 and 20.1 s, first frame after 336 to 346 ms | Works 3 of 3 times. **Timing open:** the time starts when the probe asks for the camera to be plugged in, so it includes the Author's own delay. The 15 s limit stays. Since 2026-12-31 the probe measures from Windows' first notice, see [DEVELOPMENT.md](DEVELOPMENT.md#timing-a-returned-camera). Not run with the camera yet |
 | H6 | Camera access switched off: `MFCreateDeviceSource failed (0x80070005)` within 200 ms, no frame. Switched on: H1 passed (apart from the rate) | Passed |
 | H7 | 30 minutes: 43,055 frames, 46 skipped, 23.918 fps, longest gap 96 ms. Memory +0.16 MB and handles +0.5 against minutes 5 to 10 | **Not passed: 79.7 % of the offered rate, limit 80 %.** Everything else met |
 | H8 | Ten starts and stops in the viewer | Passed, by hand |
@@ -232,7 +232,7 @@ On the second PC, `camera_test.ps1` from the test kit runs these commands with a
 |---|---|
 | H1 | `--seconds 3`, in bright light |
 | H2 | `--seconds 2 --repeat 20`, then `--seconds 2` in a new process |
-| H3, H6 | `--seconds 3`, while another program uses the camera or Windows blocks it |
+| H3, H6 | `--seconds 3`, while another program uses the camera or Windows blocks it. Then the same again without that (`H3Recovery`, `H6Recovery`). Recovery and frame rate are judged separately |
 | H4, H5 | `--seconds 30 --wait-for-return`, three times. Unplug the camera when asked, and plug it in again **in the same port**. This camera is recognised by its model and port, and another one is never started |
 | H7 | `--seconds 1800` |
 | H8 to H11 | With `webcam_viewer`, see the project plan |

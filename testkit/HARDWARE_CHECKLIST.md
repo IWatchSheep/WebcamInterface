@@ -60,14 +60,16 @@ Copy this table for each camera.
 |---|---|---|---|
 | H1 | First frame within 5 s. **Rate at least 80 % of the offered rate.** No gap over 500 ms. Closed within 2 s | | |
 | H2 | 20 rounds and 1 new process, each within the H1 limits. From round 5 to 20 at most 10 more handles and 5 MB more memory | | |
-| H3 | Frames, or an error with a message, within 15 s. Closed within 10 s. H1 works afterwards | | |
+| H3 | Frames, or an error with a message, within 15 s. Closed within 10 s | | |
+| H3Recovery | After the other program is closed: every H1 limit except the rate. Write the rate beside it | | |
 | H4, 1st | Reported as lost within 5 s of the last frame. Closed within 10 s | | |
 | H4, 2nd | | | |
 | H4, 3rd | | | |
-| H5, 1st | Listed within 15 s of plugging in. First frame within 5 s of the start | | |
+| H5, 1st | Listed within 15 s of the first notice from Windows. First frame within 5 s of the start. Also write down the time since the request | | |
 | H5, 2nd | | | |
 | H5, 3rd | | | |
-| H6 | An error with a message within 15 s and no frame. H1 works afterwards | | |
+| H6 | An error with a message within 15 s and no frame. Closed within 10 s | | |
+| H6Recovery | After access is allowed again: every H1 limit except the rate. Write the rate beside it | | |
 | H7 | 30 minutes, no error, no gap over 1 s, at least 80 % of the offered rate, at most 5 MB and 10 handles more | | |
 | H8 | Ten starts and stops in the viewer | | |
 | H9 | Clear message when unplugged, then works again | | |

@@ -1,6 +1,7 @@
-# Runs one camera test. Asks first, stops a test that hangs, and writes only numbers.
+# Runs one camera test. Asks first, stops a test that hangs, writes only numbers and compares them with the limits.
+# H3Recovery and H6Recovery run the same capture as H1, directly after H3 and H6.
 param(
-    [Parameter(Mandatory)][ValidateSet('Rate', 'H1', 'H2', 'H3', 'H4', 'H6', 'H7')][string]$Test,
+    [Parameter(Mandatory)][ValidateSet('Rate', 'H1', 'H2', 'H3', 'H3Recovery', 'H4', 'H6', 'H6Recovery', 'H7')][string]$Test,
     [Parameter(Mandatory)][string]$Camera,
     [string]$Note = ''
 )
@@ -45,11 +46,15 @@ foreach ($arguments in $runs) {
     }
     $ended = $process.WaitForExit(5000)
     if ($stopped) { "TIME LIMIT: stopped after $limit seconds" | Tee-Object $file -Append }
+    "Run took: $([long]$clock.Elapsed.TotalMilliseconds) ms" | Tee-Object $file -Append
     "Program ended: $ended, exit code: $(if ($ended) { $process.ExitCode })" | Tee-Object $file -Append
     $good = $good -and $ended -and -not $stopped -and $process.ExitCode -eq 0
 }
 "Still running: $(@(Get-Process $program -ErrorAction SilentlyContinue).Count)" | Tee-Object $file -Append
-"Program result: $(if ($good) { 'OK' } else { 'FAILED' }). Compare the numbers with the limits in HARDWARE_CHECKLIST.md." | Tee-Object $file -Append
-if ($Test -in 'H3', 'H6') { 'An error with a clear message can be the right result here. See the guide.' }
+"Program result: $(if ($good) { 'OK' } else { 'FAILED' })" | Tee-Object $file -Append
+if ($Test -ne 'Rate') {
+    $verdict = @(& "$PSScriptRoot\judge_result.ps1" -File $file -Test $Test) # Reads the file before it is written to again
+    $verdict | Tee-Object $file -Append
+}
 "Written to $file" -replace [regex]::Escape("$PSScriptRoot\"), ''
 if (-not $good) { exit 1 }

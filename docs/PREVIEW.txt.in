@@ -1,0 +1,23 @@
+Webcam Interface SDK, development preview @PREVIEW@ of version @cache_CMAKE_PROJECT_VERSION@
+
+For internal use in other projects. This is NOT the stable release, and it is not published.
+
+Library code       commit @library_commit@
+Package made at    commit @commit@@state@
+@library_name@
+SHA-256            @library_hash@
+
+CMake sees it as version @cache_CMAKE_PROJECT_VERSION@, the same as the later release. So note which preview a
+project uses, and replace the whole folder when a newer one is made.
+
+What to know
+
+- Main system: Windows 11, 64-bit. Windows 10 was tested on one PC (Pro 22H2). Linux is experimental.
+- Tested with one camera model only, a Blackweb BWA22HO004C (640x480, YUY2). It needs
+  assume_progressive, and sends 15 to 24 instead of the offered 30 frames per second, also
+  without this library. The hardware tests H1, H2 and H7 are therefore not passed.
+- Keep one wc_capture and start it again and again. On Windows 10, a new one for each start
+  should still lose a few system handles.
+- The C interface is version 1.1. It is meant to stay as it is in the release, but only the
+  release promises that.
+- The programs are not signed.

@@ -2,9 +2,12 @@
 
 // The work of capture_probe, apart from main(), so tests can run it with fake cameras.
 
+#include "device_watch.hpp"
 #include "webcam_interface/capture_api.h"
 
+#include <chrono>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -37,3 +40,14 @@ struct UseVerdict {
     double handles_gained{};   // From the average to the highest value at the end
 };
 [[nodiscard]] UseVerdict judge_use(std::span<const UseSample> samples);
+
+// When a camera that was removed came back.
+struct CameraReturn {
+    std::chrono::steady_clock::time_point first;  // The earliest notice, usually about its USB device
+    std::chrono::steady_clock::time_point camera; // The notice about the camera itself
+    int arrivals{};                               // More than 1 if the connection was not steady
+};
+
+// Looks only at devices that were removed before, so another camera in another port does not count.
+// If there are several, the earliest counts, so the time is never made to look shorter.
+[[nodiscard]] std::optional<CameraReturn> find_return(std::span<const DeviceEvent> events);

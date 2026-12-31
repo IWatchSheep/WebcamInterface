@@ -21,7 +21,8 @@ You test finished packages on a second PC. You did not write them. Report what y
 
 ## Judging
 
-- "OK" from a program means it worked, not that the limits are met. `capture_probe` does not judge the frame rate.
+- "OK" from a program means it worked, not that the limits are met. The last lines of each result, from `judge_result.ps1`, compare it with the limits.
+- Keep recovery (H3Recovery, H6Recovery, H4, H5) apart from the frame rate, which belongs to H1, H2 and H7.
 - Use "passed" only when every limit of a test was measured and met. Otherwise use "failed", "not run" or "not applicable".
 - Keep measurements and guesses apart. For the 15 fps question, name every explanation that still fits.
 - "USB 2.0 Camera" has no indicator light. Its light tests are not applicable.

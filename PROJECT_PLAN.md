@@ -10,6 +10,8 @@ Later on 2026-12-30: H1 to H11 were run on the second PC with Windows 10. ChatGP
 
 Later on 2026-12-31: The changed library ran with the real camera on the Windows 10 PC and lost no handles. **The handle loss is resolved for repeated sessions with one capture.** H2 itself stays **not passed**, because the camera sent 15 of 30 frames per second. The limits are unchanged, and no further changes to how COM and Media Foundation are started and ended are planned. What remains is in `docs/RELEASE_CHECKLIST.md`.
 
+Later on 2026-12-31: The Author decided: Windows 11 is the main system, Windows 10 is described as tested on one PC, and Linux stays experimental until it was tested on a real PC with a real camera. A faster webcam will be tested before the stable release, and other work goes on until then. Until the release, a development preview of the SDK serves the Author's own projects.
+
 2026-12-29: The eight milestones and decisions D1 to D4 are approved with refinements, which are included here. Milestone 3 does not start before the results of Milestone 2 have been reviewed and approved.
 
 ## 1. Direction
@@ -19,7 +21,7 @@ WebcamInterface is an independent C++20 webcam library with a plain C interface.
 | Topic | Decision |
 |---|---|
 | Main IDE | CLion, using the same CMake files as the command line |
-| First platform | Windows 11, 64-bit. Linux with V4L2 comes after the Windows library and the example work |
+| First platform | Windows 11, 64-bit. Windows 10 is tested on one PC. Linux with V4L2 comes after the Windows library and the example work |
 | Core library | Never depends on Qt, OpenCV, Godot or Unreal Engine |
 | Graphical viewer | In this repository, using only the public C interface. Qt 6 Widgets (decision D1) |
 | Example | Later, in a separate repository `WebcamInterfaceExample` that uses the finished SDK |
@@ -112,7 +114,7 @@ Proves the library with a real camera before anything is built on it.
 | H6 | Camera access switched off in Windows privacy settings, then on again | Error with a message within 15 s, no frame, closed within 10 s. After switching on, H1 passes in a new process |
 | H7 | 30 minutes without a break | No error, no gap over 1 s, rate at least 80 % of the offered rate. Private memory, averaged over the last 5 minutes, at most 5 MB above the average of minutes 5 to 10. At most 10 more handles |
 
-H4 is timed from the last frame, because the program cannot see the moment of unplugging. A camera may send fewer pictures in the dark, so H1 and H7 are done in normal room light. These limits are first proposals.
+H4 is timed from the last frame, because the program cannot see the moment of unplugging. H5 is timed from the first notice Windows gives about the returned camera, for the same reason. In H3 and H6, whether the camera works again is judged apart from its frame rate, which belongs to H1 (Author, 2026-12-31). A camera may send fewer pictures in the dark, so H1 and H7 are done in normal room light. These limits are first proposals.
 
 H2, H5 and H7 need the new probe options. These are written and tested with fake cameras first. The viewer is not needed for any of them.
 

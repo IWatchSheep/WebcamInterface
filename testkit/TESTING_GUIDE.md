@@ -18,7 +18,8 @@ Do not change the BIOS, boot settings, virtualization or power settings for thes
 | `diagnostics` | `camera_rate_check` and `capture_probe`. They bring their own Visual C++ files, so they run on any PC |
 | `check_pc.ps1` | Checks the checksums and writes down Windows version, installed developer programs and cameras. Starts no camera |
 | `check_viewer.ps1` | Opens the viewer for some seconds and lists where its files came from. Starts no camera |
-| `camera_test.ps1` | Runs one camera test with a time limit. Asks you first, every time |
+| `camera_test.ps1` | Runs one camera test with a time limit. Asks you first, every time. Compares the numbers with the limits |
+| `judge_result.ps1` | Does that comparison. It can read an old result again and starts nothing |
 | `HARDWARE_CHECKLIST.md` | Write your results here |
 | `CLAUDE_CODE_SETUP.md` | Setting up Claude Code as an independent tester, after part A |
 | `SHA256SUMS.txt` | Checksums of every file |
@@ -27,7 +28,7 @@ The scripts write text files with numbers to `results`. They never save, show or
 
 ## Before you start
 
-1. Windows 11, 64 bit. Install the pending Windows updates first, so the PC does not restart during a test.
+1. 64-bit Windows. Windows 11 is the main system. Windows 10 works too, but has been tested on one PC only. Install the pending Windows updates first, so the PC does not restart during a test.
 2. Copy the kit's ZIP to the PC, for example with a USB stick. Copy the `.sha256` file too.
 3. Open **Terminal** or **PowerShell** in that folder, not as administrator, and compare the checksum:
 
@@ -54,7 +55,7 @@ The scripts write text files with numbers to `results`. They never save, show or
 powershell -ExecutionPolicy Bypass -File .\check_pc.ps1
 ```
 
-**Expected:** `Checksums: OK`. `Clean PC: yes` means that no Visual Studio, Qt or CLion was found. If it says `no`, carry on, but the result does not count as a clean test.
+**Expected:** `Checksums: OK` and the number of files. `Clean PC: yes` means that no Visual Studio, Qt or CLion was found. If it says `no`, carry on, but the result does not count as a clean test.
 
 Look at the lines for the Visual C++ runtime as well. Another program may have installed it already. Then A4 cannot show what happens without it.
 
@@ -145,12 +146,18 @@ Run them in this order. Add a `-Note` when something is special.
 |---|---|---|---|
 | H1 | `-Test H1` | Nothing | 5 s |
 | H2 | `-Test H2` | Nothing | 1 min |
-| H3 | `-Test H3` | Open the Windows **Camera** app first, so it shows the picture. Then run the test. Close the app and run H1 again | 1 min |
-| H4 and H5 | `-Test H4`, three times | Unplug the camera when asked. Plug it in again **in the same port** when asked | 2 min each |
-| H6 | `-Test H6` | First switch off *Settings > Privacy & security > Camera > Let desktop apps access your camera*. Run it, switch it on again, then run H1 | 1 min |
+| H3 | `-Test H3`, then `-Test H3Recovery` | Open the Windows **Camera** app first, so it shows the picture. Run H3. Close the app, then run H3Recovery | 1 min |
+| H4 and H5 | `-Test H4`, three times | Unplug the camera when asked. Plug it in again **in the same port** when asked. You need not hurry: the time begins when Windows notices the camera | 2 min each |
+| H6 | `-Test H6`, then `-Test H6Recovery` | First switch off *Settings > Privacy & security > Camera > Let desktop apps access your camera*. Run H6. Switch it on again, then run H6Recovery | 1 min |
 | H7 | `-Test H7` | Leave the PC alone. It must not go to sleep: use it a little, or stay nearby. Do not change the power settings | 30 min |
 
-Compare the numbers with the limits in `HARDWARE_CHECKLIST.md`. The program says `OK` when it worked, but it does not judge the frame rate. **At 15 fps, H1, H2 and H7 have not passed,** even if everything else is right.
+The last lines of each result compare the numbers with the limits. The frame rate is always judged by itself:
+
+- **H1, H2 and H7** pass only with at least 80 % of the offered rate. At 15 of 30 fps they have not passed, even if everything else is right.
+- **H3, H4, H5 and H6** are about errors and recovery. A slow camera does not make them fail. Its rate is still shown.
+- **NOT JUDGED** means that a number is missing. That is not a pass.
+
+**How exact H5 is.** Windows reports the USB device first and the camera a moment later. The time begins with the first of the two. A program cannot see the moment the plug goes in, so the short time Windows needs before that is not included. The result also shows the time since the request, which includes your own time. If even that is under 15 seconds, the limit is met without any doubt.
 
 ### B3. Tests H8 to H11, with the viewer
 

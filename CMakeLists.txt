@@ -135,11 +135,11 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
     endif()
 
     # Uses only the C interface, like any other program would.
-    add_executable(capture_probe tools/capture_probe.cpp tools/probe.cpp tools/process_use.cpp)
+    add_executable(capture_probe tools/capture_probe.cpp tools/probe.cpp tools/process_use.cpp tools/device_watch.cpp)
     if(MINGW)
         target_link_options(capture_probe PRIVATE -municode)
     endif()
-    target_link_libraries(capture_probe PRIVATE webcam_interface)
+    target_link_libraries(capture_probe PRIVATE webcam_interface $<$<BOOL:${WIN32}>:Cfgmgr32>)
     target_compile_features(capture_probe PRIVATE cxx_std_20)
     set_target_properties(capture_probe PROPERTIES CXX_EXTENSIONS OFF)
 
@@ -403,6 +403,10 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
             PROBE.ShortenedName
             PROBE.Repeat
             PROBE.Return
+            PROBE.LateReturn
+            PROBE.UnnoticedReturn
+            PROBE.ReturnWithoutWatch
+            PROBE.FindReturn
             PROBE.Stranger
             PROBE.LongRun
             PROBE.Closing
@@ -440,6 +444,17 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
             target_link_libraries(webcam_module_tests PRIVATE ${CMAKE_DL_LIBS})
         endif()
         if(WEBCAM_BUILD_WINDOWS_BACKEND)
+            # The real device notifications behind test H5, without a camera.
+            add_executable(webcam_device_watch_tests tests/device_watch_tests.cpp tools/device_watch.cpp tools/process_use.cpp)
+            target_include_directories(webcam_device_watch_tests PRIVATE include)
+            target_link_libraries(webcam_device_watch_tests PRIVATE Cfgmgr32)
+            target_compile_features(webcam_device_watch_tests PRIVATE cxx_std_20)
+            set_target_properties(webcam_device_watch_tests PROPERTIES CXX_EXTENSIONS OFF)
+            if(MSVC)
+                target_compile_options(webcam_device_watch_tests PRIVATE /W4 /WX /permissive- /EHsc)
+            endif()
+            add_test(NAME TOOL.DeviceWatch COMMAND webcam_device_watch_tests)
+            set_tests_properties(TOOL.DeviceWatch PROPERTIES TIMEOUT 40)
             # Without a camera's name it must only explain itself.
             add_test(NAME TOOL.RateCheckNeedsName COMMAND ${CMAKE_COMMAND}
                 "-DPROBE=$<TARGET_FILE:camera_rate_check>" "-DARGUMENTS=--seconds;5"

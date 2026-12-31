@@ -1,6 +1,6 @@
 # Webcam Interface SDK
 
-Everything a program needs to use the library. It reads live webcam video on 64-bit Windows 11 or Linux and gives you plain RGBA pictures through a C interface.
+Everything a program needs to use the library. It reads live webcam video on 64-bit Windows and gives you plain RGBA pictures through a C interface. Windows 11 is the main system. Windows 10 (Pro 22H2) was tested on one PC. Linux is experimental.
 
 | Folder | Contents |
 |---|---|
@@ -42,7 +42,7 @@ Without CMake, add `include` to the include folders, link `lib/webcam_interface.
 
 ## Starting a camera again and again
 
-Keep one `wc_capture` and call `wc_start` and `wc_stop` on it as often as you like. On Windows 10, creating a new one for every start may cost a few system handles each time.
+Keep one `wc_capture` and call `wc_start` and `wc_stop` on it as often as you like. On Windows 10, creating a new one for every start should still cost a few system handles each time.
 
 ## What stays the same
 

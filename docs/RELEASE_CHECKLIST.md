@@ -2,16 +2,15 @@
 
 State: 2026-12-31. Covers version 1.0.0 for Windows. H1 to H13 are the hardware tests in the [project plan](../PROJECT_PLAN.md), with results in [HARDWARE_TESTS.md](HARDWARE_TESTS.md). Each camera test needs the Author's permission.
 
+**Decided by the Author on 2026-12-31:** Windows 11 is the main system. Windows 10 is described as tested on one PC. Linux stays experimental. A faster webcam is tested before the stable release, but other work does not wait for it. All limits stay.
+
 ## 1. Library defects
 
 **No open defect is known in the library.**
 
-- [x] 17 handles lost at each camera start on Windows 10: **resolved for repeated sessions with one capture**, confirmed with the camera on 2026-12-31.
+- [x] 17 handles lost at each camera start on Windows 10: **resolved for repeated sessions with one capture**, confirmed with the camera.
+- [x] H5 was measured from the probe's own request. It now begins with Windows' first notice about the camera. Tested without a camera only.
 - [ ] Documented limit, not planned to change: a program that creates a **new** capture for each session on Windows 10 should still lose handles, because Windows itself loses them. This case has not been measured.
-
-One fault is in a test tool: `capture_probe --wait-for-return` measures H5 from its own request to plug the camera in, so it includes the person's delay.
-
-- [ ] Measure H5 from the moment Windows reports the camera.
 
 ## 2. Hardware limitations
 
@@ -23,36 +22,34 @@ None of these can be solved by changing the library.
 | It marks normal video as interlaced | Needs `assume_progressive` |
 | It has no indicator light | Light tests do not apply |
 
-- [ ] Run H1, H2 and H7 with a camera that really reaches 80 % of its offered rate. With the Blackweb camera they are not expected to pass.
+- [ ] Run H1, H2 and H7 with a camera that really reaches 80 % of its offered rate.
 
-## 3. Outstanding compatibility tests
+## 3. Final hardware tests
 
-**Needed before the release**
+With the new test kit, on Windows 11 first. All with the current packages, because the earlier runs used older ones.
 
-- [ ] **H4 and H5 with the current library.** Unplugging was tested before COM was kept started.
-- [ ] **H7 with the current library**, 30 minutes. Can be the same run as in part 2.
-- [ ] **H8, H9 and H11** with the new viewer package. They passed with the old one.
-- [ ] **H10**, colours and movement by eye. Only provisional so far.
-- [ ] **H12**, on a PC without Visual Studio. Both present PCs have it, so another PC is needed.
-- [ ] **H13**, both example programs with a camera.
+| | Test | Judged by |
+|---|---|---|
+| [ ] | **H3**, camera in use by another program, then **H3Recovery** | Error message and closing. Then recovery, with the frame rate listed separately |
+| [ ] | **H4 and H5**, three times unplugged and plugged in again | Loss, listing after Windows' first notice, first frame |
+| [ ] | **H6**, camera blocked in Windows' privacy settings, then **H6Recovery** | As H3, and no frame while blocked |
+| [ ] | **H7**, 30 minutes | Everything except the rate with the Blackweb camera, the rate with a faster one |
+| [ ] | **H8, H9, H11** with the new viewer package | By hand |
+| [ ] | **H10**, colours and movement | By eye. Only provisional so far |
+| [ ] | **H13**, both example programs with a camera | They end with success |
+| [ ] | **H12**, on a PC without Visual Studio | Both present PCs have it, so another physical PC is needed. No virtual machine or Windows Sandbox |
 
-**Useful, or name them as untested in the release**
+**Useful, or name them as untested in the release:** a camera that sends NV12, MJPEG or RGB32, two cameras at once, the viewer at 150 % display scaling and on two screens.
 
-- [ ] Another camera model, and cameras that use NV12, MJPEG or RGB32
-- [ ] Two cameras connected at once
-- [ ] The viewer at 150 % display scaling and on two screens
-- [ ] Linux with a real camera, and on Wayland. Until then, Linux stays an early version
+**Linux** leaves the experimental state only after H1 to H7 on a real Linux PC with a real camera, and the viewer on Wayland.
 
 ## 4. Preparing the release
 
-- [ ] **Make all packages again.** The SDK, viewer and test kit in `out/release` were made on 2026-12-30 and **do not contain the handle fix**. H8 to H13 must use the new ones.
+- [x] SDK, viewer and test kit made again with the handle fix. They hold exactly the library that was tested with the camera.
+- [x] SDK and `WebcamInterfaceExample` tested with the new packages, with the test pattern.
+- [x] Linux SDK made again as an experimental version. All tests pass in an emulated PC with fake cameras.
+- [x] Dependencies, checksums, licence texts, notice and Qt source checked with `tools/check_packages.ps1`.
+- [x] Development preview of the SDK for the Author's own projects.
 - [ ] Run all automatic tests on the final commit, and the old 1.0 program with the final DLL.
-- [ ] Build and test `WebcamInterfaceExample` with the new SDK.
-- [ ] Offer the Qt source archive beside the viewer ZIP.
+- [ ] Offer the Qt source archive beside the viewer ZIP, in the same release.
 - [ ] Push, merge, tag and publish, each only with the Author's permission.
-
-## Decisions for the Author
-
-1. **Frame rate:** test with a faster camera, or release with H1, H2 and H7 openly listed as not passed?
-2. **Windows 10:** officially supported, or only "tested on one PC"? The documents name Windows 11 only.
-3. **Linux:** part of this release as an early version, or later?
