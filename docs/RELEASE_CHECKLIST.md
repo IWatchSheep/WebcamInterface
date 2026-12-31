@@ -9,7 +9,7 @@ State: 2026-12-31. Covers version 1.0.0 for Windows. H1 to H13 are the hardware 
 **No open defect is known in the library.**
 
 - [x] 17 handles lost at each camera start on Windows 10: **resolved for repeated sessions with one capture**, confirmed with the camera.
-- [x] H5 was measured from the probe's own request. It now begins with Windows' first notice about the camera. Tested without a camera only.
+- [x] H5 was measured from the probe's own request. It now begins with Windows' first notice about exactly this camera. Tested with made-up notices only.
 - [ ] Documented limit, not planned to change: a program that creates a **new** capture for each session on Windows 10 should still lose handles, because Windows itself loses them. This case has not been measured.
 
 ## 2. Hardware limitations
@@ -26,18 +26,29 @@ None of these can be solved by changing the library.
 
 ## 3. Final hardware tests
 
-With the new test kit, on Windows 11 first. All with the current packages, because the earlier runs used older ones.
+`FINAL_TESTS.cmd` in the new test kit guides through them. All with the current packages, because the earlier runs used older ones.
+
+**Windows 11, the main system: the full plan**
 
 | | Test | Judged by |
 |---|---|---|
+| [ ] | **H1, H2** | Everything except the rate with the Blackweb camera, the rate with a faster one |
 | [ ] | **H3**, camera in use by another program, then **H3Recovery** | Error message and closing. Then recovery, with the frame rate listed separately |
 | [ ] | **H4 and H5**, three times unplugged and plugged in again | Loss, listing after Windows' first notice, first frame |
 | [ ] | **H6**, camera blocked in Windows' privacy settings, then **H6Recovery** | As H3, and no frame while blocked |
-| [ ] | **H7**, 30 minutes | Everything except the rate with the Blackweb camera, the rate with a faster one |
+| [ ] | **H7**, 30 minutes | As H1 |
 | [ ] | **H8, H9, H11** with the new viewer package | By hand |
 | [ ] | **H10**, colours and movement | By eye. Only provisional so far |
 | [ ] | **H13**, both example programs with a camera | They end with success |
 | [ ] | **H12**, on a PC without Visual Studio | Both present PCs have it, so another physical PC is needed. No virtual machine or Windows Sandbox |
+
+**Windows 10: a short regression only,** because the same library was already measured there
+
+| | Test | Why |
+|---|---|---|
+| [ ] | **H2** | Handles, the one thing where Windows 10 behaves differently |
+| [ ] | **H4 with H5**, once | The new timing with the notices of Windows 10 |
+| [ ] | **H8 and H11** | The new viewer package |
 
 **Useful, or name them as untested in the release:** a camera that sends NV12, MJPEG or RGB32, two cameras at once, the viewer at 150 % display scaling and on two screens.
 
@@ -49,7 +60,7 @@ With the new test kit, on Windows 11 first. All with the current packages, becau
 - [x] SDK and `WebcamInterfaceExample` tested with the new packages, with the test pattern.
 - [x] Linux SDK made again as an experimental version. All tests pass in an emulated PC with fake cameras.
 - [x] Dependencies, checksums, licence texts, notice and Qt source checked with `tools/check_packages.ps1`.
-- [x] Development preview of the SDK for the Author's own projects.
+- [x] Development preview of the SDK for the Author's own projects, made from a committed state.
 - [ ] Run all automatic tests on the final commit, and the old 1.0 program with the final DLL.
 - [ ] Offer the Qt source archive beside the viewer ZIP, in the same release.
 - [ ] Push, merge, tag and publish, each only with the Author's permission.

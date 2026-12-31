@@ -20,6 +20,7 @@ Do not change the BIOS, boot settings, virtualization or power settings for thes
 | `check_viewer.ps1` | Opens the viewer for some seconds and lists where its files came from. Starts no camera |
 | `camera_test.ps1` | Runs one camera test with a time limit. Asks you first, every time. Compares the numbers with the limits |
 | `judge_result.ps1` | Does that comparison. It can read an old result again and starts nothing |
+| `FINAL_TESTS.cmd`, `final_tests.ps1` | Guides through the final tests and collects the verdicts in one file. Asks before every camera test |
 | `HARDWARE_CHECKLIST.md` | Write your results here |
 | `CLAUDE_CODE_SETUP.md` | Setting up Claude Code as an independent tester, after part A |
 | `SHA256SUMS.txt` | Checksums of every file |
@@ -112,6 +113,15 @@ This shows the test pattern for 3 seconds, as numbers only.
 
 ## Part B: the camera
 
+**For the final tests, double-click `FINAL_TESTS.cmd`.** It shows the plan and then goes through it step by step:
+
+| | Tests | Time |
+|---|---|---|
+| Windows 11 | H1 to H11 | About an hour, 30 minutes of it for H7 |
+| Windows 10 | H2, H4 with H5 once, H8, H11 | About 10 minutes |
+
+Unpack the viewer first (A2). You can skip a step or stop at any time. To go on later, name the tests: `FINAL_TESTS.cmd -Only H7`. The rest of this part explains the single tests.
+
 Connect the camera directly to the PC, not through a hub. Close every other program that uses a camera. `camera_test.ps1` asks you to type `YES` before each start, stops a test that hangs, and checks that its program has ended.
 
 Find the exact name of the camera. This does not turn it on:
@@ -157,7 +167,7 @@ The last lines of each result compare the numbers with the limits. The frame rat
 - **H3, H4, H5 and H6** are about errors and recovery. A slow camera does not make them fail. Its rate is still shown.
 - **NOT JUDGED** means that a number is missing. That is not a pass.
 
-**How exact H5 is.** Windows reports the USB device first and the camera a moment later. The time begins with the first of the two. A program cannot see the moment the plug goes in, so the short time Windows needs before that is not included. The result also shows the time since the request, which includes your own time. If even that is under 15 seconds, the limit is met without any doubt.
+**How exact H5 is.** Windows reports the USB device first and the camera a moment later. The time begins with the first of the two. A program cannot see the moment the plug goes in, so the short time Windows needs before that is not included. The result also shows the time since the request, which includes your own time. If even that is under 15 seconds, the limit is met without any doubt. Other devices do not disturb the measurement. **UNCERTAIN** means that Windows' notices could not be matched to this camera without doubt, and is not a pass.
 
 ### B3. Tests H8 to H11, with the viewer
 

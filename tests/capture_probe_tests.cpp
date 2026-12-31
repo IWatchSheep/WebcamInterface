@@ -44,17 +44,46 @@ bool g_watch_works = true;
 bool g_watch_exists = true;
 std::function<std::vector<DeviceEvent>()> g_events = []() { return std::vector<DeviceEvent>{}; };
 
-const std::string kCameraLink = R"(\\?\usb#vid_1bd1&pid_284f&mi_00#7&1&0&0000#{camera})";
-const std::string kUsbLink = R"(\\?\usb#vid_1bd1&pid_284f#serial#{usb})";
+const std::wstring kCameraLink = L"\\\\?\\usb#vid_1bd1&pid_284f&mi_00#7&1&0&0000#{camera}\\global";
+const std::wstring kVideoLink = L"\\\\?\\usb#vid_1bd1&pid_284f&mi_00#7&1&0&0000#{video}\\global";
+const std::wstring kUsbLink = L"\\\\?\\usb#vid_1bd1&pid_284f#serial#{usb}";
+// The same model in another port, another camera and a mouse
+const std::wstring kTwinCamera = L"\\\\?\\usb#vid_1bd1&pid_284f&mi_00#7&2&0&0000#{camera}\\global";
+const std::wstring kTwinUsb = L"\\\\?\\usb#vid_1bd1&pid_284f#other#{usb}";
+const std::wstring kOtherCamera = L"\\\\?\\usb#vid_046d&pid_0825#1#{camera}\\global";
+const std::wstring kMouse = L"\\\\?\\usb#vid_046d&pid_c077#1#{usb}";
 
-// Asked for the first time when the camera is gone. It then came back `ago` earlier.
-void camera_returned(std::chrono::milliseconds ago) {
-    g_events = [ago, came = std::optional<std::chrono::steady_clock::time_point>{}]() mutable {
-        if (!came) {
-            came = std::chrono::steady_clock::now() - ago;
+std::optional<CameraLinks> g_links = CameraLinks{{kCameraLink, kVideoLink}, kUsbLink};
+std::vector<std::uint8_t> g_asked_for;
+
+DeviceEvent notice(std::chrono::steady_clock::time_point time, bool arrived, const std::wstring& link) {
+    return {arrived, link, time};
+}
+
+// Unplugged and plugged in again: Windows reports the USB device first when it comes.
+std::vector<DeviceEvent> replugged(std::chrono::steady_clock::time_point came, const std::wstring& camera, const std::wstring& usb) {
+    const auto gone = came - std::chrono::seconds{1};
+    return {notice(gone, false, camera), notice(gone, false, usb), notice(came, true, usb),
+        notice(came + std::chrono::milliseconds{1}, true, camera)};
+}
+
+// Asked for the first time when the camera is gone. It then came back `ago` earlier, and the same model in
+// another port `twin_ago` earlier, if given.
+void camera_returned(std::chrono::milliseconds ago, std::optional<std::chrono::milliseconds> twin_ago = {}) {
+    g_events = [=, now = std::optional<std::chrono::steady_clock::time_point>{}]() mutable {
+        if (!now) {
+            now = std::chrono::steady_clock::now();
         }
-        return std::vector<DeviceEvent>{{false, true, kCameraLink, *came - std::chrono::seconds{1}},
-            {true, true, kCameraLink, *came}};
+        auto events = replugged(*now - ago, kCameraLink, kUsbLink);
+        if (twin_ago) {
+            const auto twin = replugged(*now - *twin_ago, kTwinCamera, kTwinUsb);
+            events.insert(events.end(), twin.begin(), twin.end());
+            for (const auto& link : {kMouse, kOtherCamera}) {
+                events.push_back(notice(*now - *twin_ago, false, link));
+                events.push_back(notice(*now - *twin_ago, true, link));
+            }
+        }
+        return events;
     };
 }
 
@@ -201,7 +230,7 @@ void test_late_return() {
 }
 
 void test_unnoticed_return() {
-    CHECK(unplug_and_return().failed_with("ARRIVAL NOT MEASURED"));
+    CHECK(unplug_and_return().failed_with("MEASUREMENT UNCERTAIN: the system did not report"));
 }
 
 void test_return_without_watch() {
@@ -218,38 +247,73 @@ void test_return_without_watch() {
     CHECK_EQ(g_script->opened.load(), 2);
 }
 
+// The regression test for events that have nothing to do with the selected camera.
+void test_unrelated_devices() {
+    // Everything else came long before. Counting any of it would make the time too long.
+    camera_returned(std::chrono::milliseconds{0}, std::chrono::seconds{40});
+    const auto early = unplug_and_return();
+    CHECK_EQ(early.code, EXIT_SUCCESS);
+    CHECK(early.text.find("limit 15000 ms: MET") != std::string::npos);
+    CHECK(early.text.find("more than once") == std::string::npos);
+    CHECK_EQ(g_asked_for.size(), 32U); // It asked for the camera by its identity
+    CHECK(std::any_of(g_asked_for.begin(), g_asked_for.end(), [](auto byte) { return byte != 0; }));
+}
+
+void test_unrelated_devices_late() {
+    // Everything else came just now. Counting any of it would hide that the library was too slow.
+    camera_returned(std::chrono::seconds{16}, std::chrono::milliseconds{0});
+    CHECK(unplug_and_return().failed_with("limit 15000 ms: NOT MET"));
+}
+
+void test_only_unrelated_devices() {
+    // This camera was never reported, only others. Their time must not be taken for it.
+    g_events = []() { return replugged(std::chrono::steady_clock::now(), kTwinCamera, kTwinUsb); };
+    const auto result = unplug_and_return();
+    CHECK(result.failed_with("MEASUREMENT UNCERTAIN: the system did not report"));
+    CHECK(result.text.find("limit 15000") == std::string::npos);
+}
+
+void test_unclear_camera() {
+    // The notices look perfect, but nobody can say that they are about this camera.
+    g_links.reset();
+    camera_returned(std::chrono::milliseconds{0});
+    const auto result = unplug_and_return();
+    CHECK(result.failed_with("MEASUREMENT UNCERTAIN: the system's notices cannot be matched"));
+    CHECK(result.text.find("limit 15000") == std::string::npos);
+}
+
 void test_find_return() {
     using std::chrono::milliseconds;
     const std::chrono::steady_clock::time_point zero{};
-    const auto at = [zero](int ms, bool arrived, bool camera, const std::string& link) {
-        return DeviceEvent{arrived, camera, link, zero + milliseconds{ms}};
-    };
-    const auto find = [](std::vector<DeviceEvent> events) { return find_return(events); };
+    const auto at = [zero](int ms, bool arrived, const std::wstring& link) { return notice(zero + milliseconds{ms}, arrived, link); };
+    const auto find = [](std::vector<DeviceEvent> events) { return find_return(events, *g_links); };
     CHECK(!find({}));
-    CHECK(!find({at(1, false, true, kCameraLink)}));                                    // Still away
-    CHECK(!find({at(1, true, true, kCameraLink)}));                                     // Was never removed
-    CHECK(!find({at(1, false, false, kUsbLink), at(2, true, false, kUsbLink)}));        // Not known to be a camera
-    // The USB device is reported first, so the time begins there.
-    const auto usual = find({at(10, false, true, kCameraLink), at(11, false, false, kUsbLink),
-        at(5000, true, false, kUsbLink), at(5300, true, true, kCameraLink)});
+    CHECK(!find({at(1, false, kCameraLink), at(1, false, kUsbLink)}));                          // Still away
+    CHECK(!find({at(1, true, kCameraLink)}));                                                 // Was never removed
+    CHECK(!find({at(1, false, kUsbLink), at(1, false, kCameraLink), at(2, true, kUsbLink)}));  // Only its USB device is back
+    // The USB device is reported first, so the time begins there. Both kinds of camera notices are fine.
+    const auto usual = find({at(10, false, kCameraLink), at(10, false, kVideoLink), at(11, false, kUsbLink),
+        at(5000, true, kUsbLink), at(5300, true, kVideoLink), at(5301, true, kCameraLink)});
     CHECK(usual && usual->first == zero + milliseconds{5000} && usual->camera == zero + milliseconds{5300});
-    CHECK_EQ(usual->arrivals, 1);
-    // Others do not count: the same model in another port, another model, and a mouse.
-    const std::string other_port = R"(\\?\usb#vid_1bd1&pid_284f&mi_00#7&2&0&0000#{camera})";
-    const auto others = find({at(10, false, true, kCameraLink), at(11, false, false, kUsbLink),
-        at(20, true, false, R"(\\?\usb#vid_1bd1&pid_284f#other#{usb})"), at(30, true, true, other_port),
-        at(35, false, false, R"(\\?\usb#vid_046d&pid_c077#1#{usb})"), at(40, true, false, R"(\\?\usb#vid_046d&pid_c077#1#{usb})"),
-        at(5000, true, true, kCameraLink)});
-    CHECK(others && others->first == zero + milliseconds{5000});
-    // A loose plug: the last arrival counts, and it is said.
-    const auto loose = find({at(10, false, true, kCameraLink), at(100, true, true, kCameraLink),
-        at(200, false, true, kCameraLink), at(900, true, true, kCameraLink)});
-    CHECK(loose && loose->first == zero + milliseconds{900});
-    CHECK_EQ(loose->arrivals, 2);
+    CHECK(usual->complete && usual->steady);
+    // The same with other devices before, between and after
+    const auto busy = find({at(1, false, kMouse), at(2, true, kMouse), at(3, false, kTwinCamera), at(4, false, kTwinUsb),
+        at(10, false, kCameraLink), at(11, false, kUsbLink), at(20, true, kTwinUsb), at(30, true, kTwinCamera),
+        at(35, false, kTwinCamera), at(36, true, kTwinCamera), at(40, true, kOtherCamera), at(5000, true, kUsbLink),
+        at(5100, true, kMouse), at(5300, true, kCameraLink), at(5400, true, kTwinUsb)});
+    CHECK(busy && busy->first == zero + milliseconds{5000} && busy->camera == zero + milliseconds{5300});
+    CHECK(busy->complete && busy->steady);
+    // A loose plug: the first return counts, so the time can only be too long.
+    const auto loose = find({at(10, false, kCameraLink), at(10, false, kUsbLink), at(100, true, kUsbLink), at(101, true, kCameraLink),
+        at(200, false, kCameraLink), at(200, false, kUsbLink), at(900, true, kUsbLink), at(901, true, kCameraLink)});
+    CHECK(loose && loose->first == zero + milliseconds{100} && !loose->steady);
+    // The notice about its USB device is missing, even if the twin's is there.
+    const auto partial = find({at(10, false, kCameraLink), at(90, false, kTwinUsb), at(100, true, kTwinUsb), at(200, true, kCameraLink)});
+    CHECK(partial && !partial->complete && partial->first == zero + milliseconds{200});
     // A camera that is not on USB
-    const std::string pci = R"(\\?\pci#ven_8086#1#{camera})";
-    const auto built_in = find({at(1, false, true, pci), at(7, true, true, pci)});
-    CHECK(built_in && built_in->first == zero + milliseconds{7});
+    const std::wstring pci = L"\\\\?\\pci#ven_8086#1#{camera}";
+    const auto built_in = find_return(std::vector{at(1, false, pci), at(7, true, pci)}, {{pci}, {}});
+    CHECK(built_in && built_in->first == zero + milliseconds{7} && built_in->complete && built_in->steady);
 }
 
 // Another camera with the same name is never turned on in place of the one that was unplugged.
@@ -355,6 +419,10 @@ webcam_interface::CaptureRuntime& webcam_interface::process_runtime() {
 namespace {
 struct FakeWatch final : DeviceWatch {
     [[nodiscard]] std::vector<DeviceEvent> events() const override { return g_events(); }
+    [[nodiscard]] std::optional<CameraLinks> identify(std::span<const std::uint8_t> identity) const override {
+        g_asked_for.assign(identity.begin(), identity.end());
+        return g_links;
+    }
 };
 } // namespace
 
@@ -377,6 +445,10 @@ int main(int argc, char** argv) {
         TestCase{"PROBE.UnnoticedReturn", test_unnoticed_return},
         TestCase{"PROBE.ReturnWithoutWatch", test_return_without_watch},
         TestCase{"PROBE.FindReturn", test_find_return},
+        TestCase{"PROBE.UnrelatedDevices", test_unrelated_devices},
+        TestCase{"PROBE.UnrelatedDevicesLate", test_unrelated_devices_late},
+        TestCase{"PROBE.OnlyUnrelatedDevices", test_only_unrelated_devices},
+        TestCase{"PROBE.UnclearCamera", test_unclear_camera},
         TestCase{"PROBE.Stranger", test_stranger},
         TestCase{"PROBE.LongRun", test_long_run},
         TestCase{"PROBE.Closing", test_closing},

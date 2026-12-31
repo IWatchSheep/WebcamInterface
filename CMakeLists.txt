@@ -134,12 +134,13 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
             "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/webcam_interface.map" LINKER:--no-undefined-version)
     endif()
 
-    # Uses only the C interface, like any other program would.
+    # Uses the library only through the C interface, like any other program would. webcam_core is there only to
+    # recognise the selected camera in the notices of Windows (test H5).
     add_executable(capture_probe tools/capture_probe.cpp tools/probe.cpp tools/process_use.cpp tools/device_watch.cpp)
     if(MINGW)
         target_link_options(capture_probe PRIVATE -municode)
     endif()
-    target_link_libraries(capture_probe PRIVATE webcam_interface $<$<BOOL:${WIN32}>:Cfgmgr32>)
+    target_link_libraries(capture_probe PRIVATE webcam_interface $<$<BOOL:${WIN32}>:webcam_core> $<$<BOOL:${WIN32}>:Cfgmgr32>)
     target_compile_features(capture_probe PRIVATE cxx_std_20)
     set_target_properties(capture_probe PROPERTIES CXX_EXTENSIONS OFF)
 
@@ -407,6 +408,10 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
             PROBE.UnnoticedReturn
             PROBE.ReturnWithoutWatch
             PROBE.FindReturn
+            PROBE.UnrelatedDevices
+            PROBE.UnrelatedDevicesLate
+            PROBE.OnlyUnrelatedDevices
+            PROBE.UnclearCamera
             PROBE.Stranger
             PROBE.LongRun
             PROBE.Closing
@@ -447,7 +452,7 @@ if(WEBCAM_BUILD_WINDOWS_BACKEND OR WEBCAM_BUILD_LINUX_BACKEND)
             # The real device notifications behind test H5, without a camera.
             add_executable(webcam_device_watch_tests tests/device_watch_tests.cpp tools/device_watch.cpp tools/process_use.cpp)
             target_include_directories(webcam_device_watch_tests PRIVATE include)
-            target_link_libraries(webcam_device_watch_tests PRIVATE Cfgmgr32)
+            target_link_libraries(webcam_device_watch_tests PRIVATE webcam_core Cfgmgr32)
             target_compile_features(webcam_device_watch_tests PRIVATE cxx_std_20)
             set_target_properties(webcam_device_watch_tests PROPERTIES CXX_EXTENSIONS OFF)
             if(MSVC)

@@ -423,26 +423,45 @@ long long milliseconds(Clock::duration time) {
     return std::chrono::duration_cast<std::chrono::milliseconds>(time).count();
 }
 
-// How long the library needed after the system reported the camera. Returns false if that was too long or is not known.
-bool judge_return(const DeviceWatch* watch, Clock::time_point asked, Clock::time_point listed) {
+bool uncertain(const char* reason) {
+    std::cout << "MEASUREMENT UNCERTAIN: " << reason << '\n';
+    return false;
+}
+
+// How long the library needed after the system reported the camera. Returns false if that was too long or is not certain.
+bool judge_return(
+    const DeviceWatch* watch, const std::optional<CameraLinks>& links, Clock::time_point asked, Clock::time_point listed) {
     std::cout << "Listed again " << milliseconds(listed - asked) << " ms after the request, including your own time\n";
     if (watch == nullptr) {
         std::cout << "The time since the camera was plugged in is not measured on this system.\n";
         return true;
     }
+    if (!links) {
+        return uncertain("the system's notices cannot be matched to this one camera.");
+    }
     std::optional<CameraReturn> back;
-    for (const auto end = Clock::now() + kNoticeLimit; !(back = find_return(watch->events())) && Clock::now() < end;) {
+    for (const auto end = Clock::now() + kNoticeLimit;;) {
+        back = find_return(watch->events(), *links);
+        if ((back && back->complete) || Clock::now() >= end) {
+            break;
+        }
         std::this_thread::sleep_for(5ms);
     }
     if (!back) {
-        return fail("ARRIVAL NOT MEASURED: the system did not report that this camera came back.");
+        return uncertain("the system did not report that this camera came back.");
     }
     const auto needed = std::max(listed - back->first, Clock::duration::zero());
-    const bool met = needed <= kListedLimit;
     std::cout << "First notice from the system " << milliseconds(back->first - asked) << " ms after the request, about the camera itself "
               << milliseconds(back->camera - back->first) << " ms later\n";
-    if (back->arrivals > 1) {
-        std::cout << "The camera came and went " << back->arrivals << " times. The last time counts.\n";
+    if (!back->complete) {
+        return uncertain("the notice about the camera's USB device is missing, so the time may have begun earlier.");
+    }
+    const bool met = needed <= kListedLimit;
+    if (!back->steady) {
+        std::cout << "The camera came and went more than once. The time begins with the first return.\n";
+        if (!met) {
+            return uncertain("it is not known which return the library answered.");
+        }
     }
     std::cout << "Listed again " << milliseconds(needed) << " ms after the first notice, limit " << milliseconds(kListedLimit)
               << " ms: " << (met ? "MET" : "NOT MET") << '\n' << std::flush;
@@ -459,6 +478,11 @@ bool run_until_return(wc_capture* capture, const wc_device& device, const Argume
     const auto watch = watch_devices();
     if (can_watch_devices() && !watch) {
         return fail("The system does not report when devices come and go, so the test cannot be timed.");
+    }
+    // While the camera is still connected, so the system can say which names are its own.
+    const auto links = watch ? watch->identify(device.identity) : std::nullopt;
+    if (watch && !links) {
+        std::cout << "This camera cannot be told apart in the system's notices. The test runs, but its time will be uncertain.\n";
     }
     if (device.identity_kind == WC_IDENTITY_PLACE) {
         std::cout << "This camera is recognised by its model and its port. Use the same port again.\n";
@@ -479,7 +503,7 @@ bool run_until_return(wc_capture* capture, const wc_device& device, const Argume
     wc_init_error(&problem);
     // If it came back late, there is still time to see how long the library needs.
     const auto waiting = [&]() {
-        const auto back = watch ? find_return(watch->events()) : std::nullopt;
+        const auto back = links ? find_return(watch->events(), *links) : std::nullopt;
         return Clock::now() < std::max(begin + kReturnLimit, back ? back->first + 2 * kListedLimit : begin);
     };
     while (waiting()) {
@@ -507,7 +531,7 @@ bool run_until_return(wc_capture* capture, const wc_device& device, const Argume
         // A new camera may refuse access until the system has set its permissions.
         gone = gone || (!present && problem.code == WC_OK);
         if (present && gone) {
-            const bool in_time = judge_return(watch.get(), begin, Clock::now());
+            const bool in_time = judge_return(watch.get(), links, begin, Clock::now());
             // Also after a late or unmeasured return: whether it works again is a result of its own.
             return run_once(capture, *returned, arguments, 3).good && in_time;
         }
@@ -553,58 +577,49 @@ UseVerdict judge_use(std::span<const UseSample> samples) {
     return result;
 }
 
-std::optional<CameraReturn> find_return(std::span<const DeviceEvent> events) {
-    // The arrival after the last removal of the same device. Null if it was not removed or is still away.
-    const auto arrival = [events](const std::string& link, int& arrivals) {
-        const DeviceEvent* found{};
-        bool removed{};
+std::optional<CameraReturn> find_return(std::span<const DeviceEvent> events, const CameraLinks& links) {
+    CameraReturn result{{}, {}, links.usb.empty(), true};
+    bool camera_back{};
+    bool any_back{};
+    const auto look = [&](const std::wstring& link, bool camera) {
+        int gone{};
+        int came{};
+        bool there = true;
         for (const auto& event : events) {
             if (event.link != link) {
                 continue;
             }
+            there = event.arrived;
             if (!event.arrived) {
-                removed = true;
-                found = nullptr;
-            } else if (removed && found == nullptr) {
-                found = &event;
-                ++arrivals;
+                ++gone;
+                continue;
             }
+            ++came;
+            if (gone == 0) {
+                result.steady = false; // It came without having gone, so a notice is missing
+                continue;
+            }
+            if (!any_back || event.time < result.first) {
+                result.first = event.time;
+            }
+            any_back = true;
+            if (camera && (!camera_back || event.time < result.camera)) {
+                result.camera = event.time;
+            }
+            camera_back = camera_back || camera;
+            result.complete = result.complete || !camera;
         }
-        return found;
+        result.steady = result.steady && gone <= 1 && came <= 1;
+        return there && gone > 0;
     };
-    std::optional<CameraReturn> result;
-    for (const auto& event : events) {
-        if (!event.camera || event.arrived) {
-            continue;
-        }
-        int arrivals{};
-        const auto* const camera = arrival(event.link, arrivals);
-        if (camera == nullptr) {
-            continue;
-        }
-        CameraReturn found{camera->time, camera->time, arrivals};
-        // "vid_1bd1&pid_284f", which the camera shares with the USB device it is a part of
-        const auto model = event.link.find("vid_");
-        if (model != std::string::npos && event.link.size() >= model + 17U) {
-            const auto name = event.link.substr(model, 17U) + '#';
-            for (const auto& usb : events) {
-                int ignored{};
-                if (usb.camera || usb.arrived || usb.link.find(name) == std::string::npos) {
-                    continue;
-                }
-                if (const auto* const device = arrival(usb.link, ignored); device != nullptr) {
-                    found.first = std::min(found.first, device->time);
-                }
-            }
-        }
-        if (!result) {
-            result = found;
-        } else {
-            result = CameraReturn{std::min(result->first, found.first), std::min(result->camera, found.camera),
-                std::max(result->arrivals, found.arrivals)};
-        }
+    bool back{};
+    for (const auto& link : links.camera) {
+        back = look(link, true) || back;
     }
-    return result;
+    if (!links.usb.empty()) {
+        static_cast<void>(look(links.usb, false));
+    }
+    return back && camera_back ? std::optional{result} : std::nullopt;
 }
 
 bool close_capture(wc_capture*& capture) {

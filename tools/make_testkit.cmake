@@ -26,7 +26,8 @@ endforeach()
 file(GLOB runtime "${work}/x/${viewer}/msvcp140*.dll" "${work}/x/${viewer}/vcruntime140*.dll" "${work}/x/${viewer}/concrt140.dll")
 file(COPY "${work}/x/${sdk}/bin/capture_probe.exe" "${work}/x/${sdk}/bin/webcam_interface.dll"
     "${build}/Release/camera_rate_check.exe" ${runtime} "${root}/LICENSE" DESTINATION "${kit}/diagnostics")
-foreach(file IN ITEMS TESTING_GUIDE.md HARDWARE_CHECKLIST.md CLAUDE_CODE_SETUP.md check_pc.ps1 check_viewer.ps1 camera_test.ps1 judge_result.ps1)
+foreach(file IN ITEMS TESTING_GUIDE.md HARDWARE_CHECKLIST.md CLAUDE_CODE_SETUP.md check_pc.ps1 check_viewer.ps1 camera_test.ps1 judge_result.ps1
+        final_tests.ps1 FINAL_TESTS.cmd)
     file(COPY "${root}/testkit/${file}" DESTINATION "${kit}")
 endforeach()
 configure_file("${root}/testkit/agent_CLAUDE.md" "${kit}/CLAUDE.md" COPYONLY)

@@ -18,9 +18,10 @@
 - New: `lifecycle_check` repeats parts of a capture's life and counts handles by type, with and without this library. Windows only, not in the SDK.
 - New: a test kit for trying the finished packages on another PC.
 - `capture_probe` can repeat a capture (`--repeat`), wait for an unplugged camera (`--wait-for-return`), prints handles and memory, and judges their growth in runs over 15 minutes. It never starts another camera with the same name.
-- `capture_probe --wait-for-return` measures how long the library needs to list a camera again from the moment Windows reports it, instead of from its own request. The limit of 15 seconds is unchanged.
+- `capture_probe --wait-for-return` measures how long the library needs to list a camera again from the moment Windows reports it, instead of from its own request. Only notices about exactly the chosen camera count, and an unclear measurement is reported as uncertain. The limit of 15 seconds is unchanged.
 - Fixed: `check_pc.ps1` in the test kit could report good checksums when they could not be computed at all.
 - Fixed: the viewer package lacked one licence text, of a small part of Qt (XSVG, HPND-sell-variant).
+- The test kit guides through the final tests (`FINAL_TESTS.cmd`).
 - The test kit compares each result with the limits, and judges recovery apart from the frame rate.
 - `capture_probe` chooses a camera only by its exact name.
 - `capture_probe` and `lifecycle_check` wait until a closed capture is really freed before they measure, and fail if that is not confirmed within 10 seconds.

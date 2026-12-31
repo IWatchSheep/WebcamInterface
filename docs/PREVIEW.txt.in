@@ -2,8 +2,9 @@ Webcam Interface SDK, development preview @PREVIEW@ of version @cache_CMAKE_PROJ
 
 For internal use in other projects. This is NOT the stable release, and it is not published.
 
-Library code       commit @library_commit@
-Package made at    commit @commit@@state@
+Made from commit   @commit@, with no uncommitted changes
+Library code last changed in commit
+                   @library_commit@
 @library_name@
 SHA-256            @library_hash@
 

@@ -134,8 +134,9 @@ tools\lifecycle_series.ps1 -Series Compare -CameraPermission # Short comparison 
 Test H5 allows 15 seconds from plugging a camera in until the library lists it. `capture_probe --wait-for-return` gets the start of that time from Windows (`CM_Register_Notification` in `tools/device_watch.cpp`) and not from the library or from its own request.
 
 - It watches cameras (`KSCATEGORY_VIDEO_CAMERA`, `KSCATEGORY_VIDEO`) and USB devices, and begins before the camera is turned on. If Windows refuses, the camera stays off.
-- Only a device that was removed during the test counts. The time begins with the first notice about the camera or the USB device it is part of. If several fit, the earliest counts. If the connection was loose, the last arrival counts, and the probe says so.
-- The probe judges the limit itself. Without a notice it prints `ARRIVAL NOT MEASURED` and fails. Whether the camera works again is still tested and printed.
+- **Which camera.** While it is still connected, the probe looks for the one camera whose Windows name gives the same `wc_device.identity` that the library reports. It notes all names of that camera and of the USB device it belongs to. Only notices with exactly these names count. Other devices never do, not even the same model in another port.
+- The time begins with the first notice about the camera or its USB device. If they came more than once, because of a loose plug, the first return counts, so the time can only be too long.
+- The probe judges the limit itself. It prints `MEASUREMENT UNCERTAIN` with the reason, and fails, if the camera cannot be told apart, if its notices are missing or incomplete, or if a loose plug makes the time exceed the limit. Whether the camera works again is still tested and printed.
 
 **How uncertain the time is**
 
@@ -147,7 +148,7 @@ Test H5 allows 15 seconds from plugging a camera in until the library lists it. 
 
 The time since the probe's request is printed as well. It includes the person, so if it is under 15 seconds, the limit is met whatever the uncertainty is, unless the camera was plugged in before the request.
 
-Checked so far: the evaluation with made-up notices (`PROBE.LateReturn`, `UnnoticedReturn`, `ReturnWithoutWatch`, `FindReturn`), and that watching begins and ends without losing handles (`TOOL.DeviceWatch`). **A real notice needs a camera that is really unplugged and has not been seen yet.** On Linux the time is not measured.
+Checked so far: the evaluation with made-up notices, also in the middle of notices about other devices (`PROBE.LateReturn`, `UnnoticedReturn`, `ReturnWithoutWatch`, `FindReturn`, `UnrelatedDevices`, `UnrelatedDevicesLate`, `OnlyUnrelatedDevices`, `UnclearCamera`), and that watching begins and ends without losing handles (`TOOL.DeviceWatch`). On the Windows 11 PC, the connected camera was found by its identity, with two camera names and its USB device, while it stayed off. **A real notice needs a camera that is really unplugged and has not been seen yet.** On Linux the time is not measured.
 
 ## Keeping COM started
 
@@ -191,10 +192,10 @@ cmake -DBUILD=build -DOUTPUT=out/release -P tools/make_testkit.cmake
 
 The second command collects the kit for tests on another PC from the finished ZIPs. Its texts and scripts are in `testkit`.
 
-**Development preview of the SDK,** for the Author's own projects before the release. It is refused if the library's code has uncommitted changes. `PREVIEW.txt` names the commits and the library's SHA-256:
+**Development preview of the SDK,** for the Author's own projects before the release. It is refused if anything is not committed. Build after the commit. `PREVIEW.txt` names the commit and the library's SHA-256. Use a new number each time:
 
 ```powershell
-cmake -DBUILD=build -DOUTPUT=out/preview -DPREVIEW=1 -P tools/make_sdk.cmake
+cmake -DBUILD=build -DOUTPUT=out/preview -DPREVIEW=2 -P tools/make_sdk.cmake
 ```
 
 **Check all packages.** This compares checksums, the library in every package, what each program needs, licence texts, the Qt files and the Qt source:

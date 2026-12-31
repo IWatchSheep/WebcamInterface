@@ -44,10 +44,12 @@ struct UseVerdict {
 // When a camera that was removed came back.
 struct CameraReturn {
     std::chrono::steady_clock::time_point first;  // The earliest notice, usually about its USB device
-    std::chrono::steady_clock::time_point camera; // The notice about the camera itself
-    int arrivals{};                               // More than 1 if the connection was not steady
+    std::chrono::steady_clock::time_point camera; // The earliest notice about the camera itself
+    bool complete{}; // Its USB device was reported too, or it has none
+    bool steady{};   // Everything went and came exactly once
 };
 
-// Looks only at devices that were removed before, so another camera in another port does not count.
-// If there are several, the earliest counts, so the time is never made to look shorter.
-[[nodiscard]] std::optional<CameraReturn> find_return(std::span<const DeviceEvent> events);
+// Looks only at the notices about this one camera and its own USB device. Everything else is ignored, also
+// the same model in another port. If the camera came more than once, the earliest time counts, so the
+// result can only be too long. Null as long as it is not back.
+[[nodiscard]] std::optional<CameraReturn> find_return(std::span<const DeviceEvent> events, const CameraLinks& links);

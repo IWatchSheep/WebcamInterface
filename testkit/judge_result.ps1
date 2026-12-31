@@ -81,7 +81,8 @@ if ($Test -in 'H1', 'H3Recovery', 'H6Recovery', 'H7', 'H2') {
     Test-Limit 'H5, listed after the first notice' (Get-Numbers '^Listed again (\d+) ms after the first notice, limit') 15000 'ms' 1
     Test-Limit 'H5, first frame' @($first | Select-Object -Skip 1) $firstFrame 'ms' 1
     if (-not $script:unknown -and -not $good) { $script:bad += 'the program reported a failure' }
-    "H5: $(Get-Verdict)"
+    $why = @($lines -cmatch '^MEASUREMENT UNCERTAIN: ')
+    "H5: $(if ($why) { "UNCERTAIN, not a pass ($($why[0].Substring(23)))" } else { Get-Verdict })"
     "$rateLine. This belongs to H1 and says nothing about H4 and H5."
 } else {
     $failure = @($lines -cmatch '^(The capture|Starting) failed: .+\(result -')

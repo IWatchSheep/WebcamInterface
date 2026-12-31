@@ -1,7 +1,7 @@
 # Makes the release files from a finished Release build, each with a SHA-256 file:
 #   cmake -DBUILD=build -DOUTPUT=out/release -P tools/make_sdk.cmake
-# With -DPREVIEW=1 it makes only the SDK, as development preview 1, for the Author's own projects:
-#   cmake -DBUILD=build -DOUTPUT=out/preview -DPREVIEW=1 -P tools/make_sdk.cmake
+# With -DPREVIEW=2 it makes only the SDK, as development preview 2, for the Author's own projects:
+#   cmake -DBUILD=build -DOUTPUT=out/preview -DPREVIEW=2 -P tools/make_sdk.cmake
 # On Linux, the SDK is a .tar.gz, and the viewer is not packed: it uses the Qt of the system.
 # On Windows, the viewer gets its own ZIP, if it was built. Existing files with the same name are replaced.
 cmake_minimum_required(VERSION 3.21)
@@ -31,19 +31,13 @@ if(PREVIEW)
     # The preview must say exactly which source it is made of.
     cmake_path(GET CMAKE_CURRENT_LIST_DIR PARENT_PATH root)
     find_package(Git REQUIRED)
-    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${root}" status --porcelain -- src include
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${root}" status --porcelain
         OUTPUT_VARIABLE changes COMMAND_ERROR_IS_FATAL ANY)
     if(changes)
-        message(FATAL_ERROR "The library's code has changes that are not committed:\n${changes}")
+        message(FATAL_ERROR "Commit these changes first:\n${changes}")
     endif()
     execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${root}" log -1 --format=%H -- src include
         OUTPUT_VARIABLE library_commit OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${root}" status --porcelain
-        OUTPUT_VARIABLE changes COMMAND_ERROR_IS_FATAL ANY)
-    set(state "")
-    if(changes)
-        set(state "\n                   plus changes to tools and documents that were not committed yet")
-    endif()
     execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${root}" rev-parse HEAD
         OUTPUT_VARIABLE commit OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     string(APPEND version "-preview.${PREVIEW}")
