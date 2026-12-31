@@ -148,14 +148,13 @@ If your program must not wait for the camera to close, call `wc_retire` instead 
 
 **First test with a real camera in this version:** one USB webcam delivered frames for 3 seconds (640x480, YUY2) and closed properly. The packaged viewer then showed its live picture, tried by hand. The camera needs `assume_progressive`, and sends 15 instead of the offered 30 frames per second. A tool that does not use this library measured the same rate, so the library is not the cause. The camera, its driver and the PC are still open. See [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md).
 
+**Checked on a second PC with Windows 10 and a Blackweb webcam (2026-12-30):** stopping and starting again in the same program, 30 minutes without a break, unplugging the camera while it runs and plugging it back in, a camera that another program is using, and one that Windows privacy settings block. The viewer was started and stopped ten times, unplugged and closed while running, by hand. In bright light this camera sends about 24 instead of the offered 30 frames per second, also without this library. That is just under the limit of 80 %. **Not solved yet:** each new start of the camera keeps 17 more Windows handles. The test pattern and fake cameras do not show this, so it is being investigated with the real camera.
+
 **Not checked yet with a real camera in this version:**
 
-- Colours and movement, judged by eye
-- Stopping and starting again in the same program
-- Unplugging the camera while it runs and plugging it back in
-- A camera that another program is using, or that Windows privacy settings block
+- Colours and movement, judged by eye (only a first impression)
 - The ready-made ZIP files on a PC without Visual Studio
-- Real NV12, MJPEG and RGB32 cameras, more than one camera, and long sessions
+- Real NV12, MJPEG and RGB32 cameras, and more than one camera
 
 ## Good to know
 

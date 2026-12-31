@@ -8,7 +8,7 @@ Tests with a real camera, described in Milestone 2 of the [project plan](../PROJ
 |---|---|
 | Computer | One PC with Windows 11 Pro, build 26200 |
 | Camera | "USB 2.0 Camera". It has no indicator light, so the light tests are **not applicable** to it |
-| Second PC | For independent tests of the finished packages. Being set up, nothing tested yet |
+| Second PC | Windows 10 Pro 22H2 (build 19045), Intel Core i7-4790, 16 GB. Camera: Blackweb BWA22HO004C, which Windows also calls "USB 2.0 Camera" (driver `usbvideo` 10.0.19041.7940). Results in the next section |
 
 ## Results
 
@@ -18,7 +18,7 @@ Tests with a real camera, described in Milestone 2 of the [project plan](../PROJ
 | H1, second attempt | 2026-12-29 | The same with `--assume-progressive` | Probe `OK`, but **H1 not passed**: 15 instead of 30 fps |
 | Viewer, by hand | 2026-12-30 | The Author started `webcam_viewer` from `WebcamViewer-1.0.0-win64.zip`, chose the camera and pressed Start | **Live video works.** 15.0 pictures per second, 4 ms old |
 | Rate check | 2026-12-30 | `camera_rate_check --camera "USB 2.0 Camera" --seconds 5` | 15 fps without this library too, in all three formats |
-| H2 to H13 | | | **Not run yet** |
+| H1 to H11 | 2026-12-30 | On the second PC, see below | H1, H2 and H7 **not passed** (rate, and H2 handles). The others pass, except the timing of H5, which is open. H12 and H13 not run |
 
 ### Viewer with a real camera, by hand
 
@@ -77,6 +77,45 @@ On 2026-12-30, with the Author's permission: `camera_rate_check --camera "USB 2.
 **Next step.** The same tool in bright light, and with the same camera on the second PC. See `testkit/TESTING_GUIDE.md`, part B1.
 
 H1 stays **not passed**, and the limit of 80 % stays as it is.
+
+## Second PC, 2026-12-30
+
+Run by the Author with ChatGPT, using the test kit `WebcamInterface-TestKit-1.0.0-win64` and its scripts. The result files are kept in the test kit's `results` folder. Claude only read them. H8, H9 and H11 were done by hand with the viewer and have no result file.
+
+| # | Result | Against the limits |
+|---|---|---|
+| H1 | After a reconnection and after each recovery: first frame after 386 to 440 ms, 23.57 to 23.90 fps, longest gap 49 to 78 ms, closed after 471 to 490 ms. In bright light | **Not passed: 78.6 to 79.7 % of the offered rate, limit 80 %.** Everything else met |
+| H1, 17:28 | Failed with `0xC00D3704` (`MF_E_HW_MFT_FAILED_START_STREAMING`). Webcam Viewer was still using the camera, as the Author and ChatGPT confirmed | Not a library fault. The message came within 215 ms and the capture closed |
+| H2 | 20 rounds in one process and one in a new process, all `OK`, 23.46 to 23.95 fps | **Not passed.** Exactly 17 more handles after every round from the second on: 255 from round 5 to 20, limit 10. Memory +0.17 MB, within the limit. Rate 78.2 to 79.8 %, limit 80 %. See "H2: handles" below |
+| H3 | While another program used the camera: `0xC00D3704` with a message within 216 ms, closed. After that program was closed, H1 passed (apart from the rate) | Passed |
+| H4 | Three times: reported as lost 48, 50 and 68 ms after the last frame, `0xC00D3EA2` (`MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED`), stopped after 200 to 237 ms | Passed |
+| H5 | Three times listed again and started in the same process: listed after 15.5, 4.8 and 20.1 s, first frame after 336 to 346 ms | Works 3 of 3 times. **Timing open:** the time starts when the probe asks for the camera to be plugged in, so it includes the Author's own delay. The 15 s limit stays. The probe should measure from Windows' arrival notice |
+| H6 | Camera access switched off: `MFCreateDeviceSource failed (0x80070005)` within 200 ms, no frame. Switched on: H1 passed (apart from the rate) | Passed |
+| H7 | 30 minutes: 43,055 frames, 46 skipped, 23.918 fps, longest gap 96 ms. Memory +0.16 MB and handles +0.5 against minutes 5 to 10 | **Not passed: 79.7 % of the offered rate, limit 80 %.** Everything else met |
+| H8 | Ten starts and stops in the viewer | Passed, by hand |
+| H9 | Unplugging while the viewer ran: a clear message, then it started again | Passed, by hand |
+| H10 | Colours and movement judged by eye: the camera's quality is limited but it generally works | **Provisional** |
+| H11 | Viewer closed while the camera ran: no process left after 10 seconds | Passed, by hand |
+| H12, H13 | | **Not run.** H12 needs a PC without Visual Studio |
+
+**The rate.** `camera_rate_check`, which does not use this library, measured 23.94 to 23.99 fps by the camera's own time stamps in YUY2, NV12 and MJPEG, with an exposure of 15.6 ms that would allow 64 fps. In normal room light the same camera gives 15 fps. The camera delivers about 24 of the 30 pictures it offers, so the library is not the cause. The limit of 80 % (24 fps) stays unchanged, and H1, H2 and H7 are recorded as narrowly **not passed**.
+
+### H2: handles
+
+After the first start in a process, the library and Windows keep about 45 handles that they need again later. After that, every further start and stop of the camera keeps exactly 17 handles more, without levelling off within 20 rounds. During one long capture (H7) the number stays flat. So the loss comes with opening and closing the camera, not with pictures.
+
+Investigation without a camera, on the second PC on 2026-12-30 with `lifecycle_check`, each in a new process:
+
+| What repeats | Rounds | Handles from round 5 to the last |
+|---|---|---|
+| The library with the test pattern: start, 30 frames, stop, confirmed cleanup | 50 | 0 |
+| The library's real Media Foundation session code with fake Media Foundation calls (`MF.RepeatedSessionsKeepHandles`) | 55 | At most 4 allowed; a deliberate loss of one handle per session was caught |
+| COM and Media Foundation started and shut down, in a new thread each round | 100 | 0 (3 once in round 1) |
+| The same, with Media Foundation kept started for the whole run | 100 | 0 |
+| Listing the cameras with plain Media Foundation | 50 | 0 |
+| Listing the cameras with the library | 50 | 0 |
+
+Starting and stopping Media Foundation, listing, and the library's own threads, events and objects do not lose handles. What remains is opening, reading from and closing the real camera, in the library or below it. The next tests need the camera and its own permission: the same loops with plain Media Foundation (`open`, `sync`, `async`) and with the library (`library`), each also with `--persistent-mf`.
 
 ## Commands for the next tests
 

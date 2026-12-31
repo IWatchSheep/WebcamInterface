@@ -4,6 +4,8 @@
 
 Later on 2026-12-30: ChatGPT reviewed the whole package and approved the architecture. Final hardware tests and the release are not approved. Its eight findings are worked in. The Author saw live video from the real camera in the packaged viewer.
 
+Later on 2026-12-30: H1 to H11 were run on the second PC with Windows 10. ChatGPT reviewed the results: H2 is a real failure (17 handles per camera start) and is being investigated. The 80 % rate limit stays. Work happens on `development/second-pc`.
+
 2026-12-29: The eight milestones and decisions D1 to D4 are approved with refinements, which are included here. Milestone 3 does not start before the results of Milestone 2 have been reviewed and approved.
 
 ## 1. Direction
@@ -34,9 +36,9 @@ WebcamInterface is an independent C++20 webcam library with a plain C interface.
 | # | Milestone | Needs | State |
 |---|---|---|---|
 | 1 | Review fixes | | Done, not committed yet |
-| 2 | Real webcam validation on Windows | 1, permission for each camera test | Probe options done. H1 misses the rate limit, H2 to H7 not run, see `docs/HARDWARE_TESTS.md` |
+| 2 | Real webcam validation on Windows | 1, permission for each camera test | H1 to H7 run on the second PC. H1, H2 and H7 miss the rate limit by a little, H2 also keeps 17 handles per start, H5 timing open. See `docs/HARDWARE_TESTS.md` |
 | 3 | Viewer: first window with the test pattern | 2 reviewed and approved | Written, automatic tests pass. Display scaling not judged by eye |
-| 4 | Viewer: cameras, errors and settings | 3 | Written, automatic tests pass. Live video seen by the Author. H8 to H11 not run |
+| 4 | Viewer: cameras, errors and settings | 3 | Written, automatic tests pass. H8, H9 and H11 passed by hand on the second PC, H10 provisional |
 | 5 | SDK 1.0 for Windows | 4 | Written, automatic tests pass. H12 (a PC without Visual Studio) not run, not published |
 | 6 | `WebcamInterfaceExample` repository | 5 | Written in a local folder, tests pass. H13 not run, not on GitHub |
 | 7 | Linux: library with V4L2 | 6 | Written, tested with a virtual camera. No real Linux PC yet |
