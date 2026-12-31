@@ -16,8 +16,8 @@ What to know
 - Main system: Windows 11, 64-bit. Windows 10 was tested on one PC (Pro 22H2). Linux is experimental.
 - Tested with one camera model only, a Blackweb BWA22HO004C (640x480, YUY2). It needs
   assume_progressive. The hardware tests H1 to H11 are passed on Windows 11, with 29.9 of 30
-  frames per second. In dim light it sent only 15, and 15 to 24 on Windows 10, also without
-  this library.
+  frames per second. On Windows 10, H2, H4, H5, H8 and H11 were repeated and passed, with 29.3
+  to 29.8. In dim light this camera sent only 15, also without this library.
 - Keep one wc_capture and start it again and again. On Windows 10, a new one for each start
   should still lose a few system handles.
 - The C interface is version 1.1. It is meant to stay as it is in the release, but only the

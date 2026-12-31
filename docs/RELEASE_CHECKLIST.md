@@ -19,7 +19,7 @@ None of these can be solved by changing the library.
 
 | Limitation | Effect |
 |---|---|
-| The Blackweb camera does not always send the 30 pictures per second it offers. On Windows 11 it sent 29.9 in its usual place and 15 towards a dimly lit part of the room. On Windows 10 it sent 15 to 24. A tool without this library measured 15 and 24 too. The light is the likely reason | **H1, H2 and H7 are passed on Windows 11 and not on Windows 10.** The limit stays at 80 % |
+| The Blackweb camera does not always send the 30 pictures per second it offers. On Windows 11 it sent 29.9 in its usual place and 15 towards a dimly lit part of the room. On Windows 10 it sent 15 to 24, and 29.3 to 29.8 in the last run. A tool without this library measured 15 and 24 too. The light is the likely reason | **H1, H2 and H7 are passed on Windows 11.** On Windows 10, H2 is passed. H1 and H7 were last run there before that and narrowly missed the rate. The limit stays at 80 % |
 | It marks normal video as interlaced | Needs `assume_progressive` |
 | It has no indicator light | Light tests do not apply |
 
@@ -45,13 +45,13 @@ Run on 2026-12-31, see [HARDWARE_TESTS.md](HARDWARE_TESTS.md#final-tests-on-wind
 | [x] | **H13**, `console_example` with the test pattern and `frame_example` with a physical webcam | Passed. The wording was clarified with the Author's explicit approval |
 | [ ] | **H12**, on a PC without Visual Studio | Both present PCs have it, so another physical PC is needed. No virtual machine or Windows Sandbox |
 
-**Windows 10: a short regression only,** because the same library was already measured there. Prepared as `WebcamInterface-Win10-FinalCheck-2026-12-31.zip` (`42357025...`) with the unchanged test kit `77c957bd...`, not run yet. The camera needs a bright place, or H2 fails because of the light.
+**Windows 10: a short regression only,** because the same library was already measured there. Run on 2026-12-31 with the unchanged test kit `77c957bd...`, see [HARDWARE_TESTS.md](HARDWARE_TESTS.md#short-regression-on-windows-10). ChatGPT confirmed the results.
 
-| | Test | Why |
-|---|---|---|
-| [ ] | **H2** | Handles, the one thing where Windows 10 behaves differently |
-| [ ] | **H4 with H5**, once | The new timing with the notices of Windows 10 |
-| [ ] | **H8 and H11** | The new viewer package |
+| | Test | Why | Result |
+|---|---|---|---|
+| [x] | **H2** | Handles, the one thing where Windows 10 behaves differently | Passed: 0 handles, -0.05 MB, 97.7 to 99.3 % of the offered rate |
+| [x] | **H4 with H5**, once | The new timing with the notices of Windows 10 | Passed: lost after 49 ms, listed after 1080 ms, first frame after 332 ms |
+| [x] | **H8 and H11** | The new viewer package | Passed, by hand |
 
 **Useful, or name them as untested in the release:** a camera that sends NV12, MJPEG or RGB32, two cameras at once, the viewer at 150 % display scaling and on two screens.
 

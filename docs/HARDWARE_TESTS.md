@@ -20,6 +20,7 @@ Tests with a real camera, described in Milestone 2 of the [project plan](../PROJ
 | Rate check | 2026-12-30 | `camera_rate_check --camera "USB 2.0 Camera" --seconds 5` | 15 fps without this library too, in all three formats |
 | **H2 with the changed library** | 2026-12-31 | On the second PC, see [below](#h2-with-the-changed-library-on-windows-10) | **Handles resolved: +0.** H2 **not passed**, only because of the frame rate |
 | **Final tests, H1 to H11** | 2026-12-31 | `FINAL_TESTS.cmd` on the main PC (Windows 11), see [below](#final-tests-on-windows-11) | **All passed.** H3 and H6 in a second try, because the first one was not set up |
+| **Short regression: H2, H4, H5, H8, H11** | 2026-12-31 | `FINAL_TESTS.cmd` on the second PC (Windows 10), see [below](#short-regression-on-windows-10) | **All passed.** H2 for the first time on Windows 10 |
 | H1 to H11 | 2026-12-30 | On the second PC, see below | H1, H2 and H7 **not passed** (rate, and H2 handles). The others pass, except the timing of H5, which is open. H12 and H13 not run |
 
 ### Viewer with a real camera, by hand
@@ -116,9 +117,29 @@ On the main PC (Windows 11 Pro, build 26300.10253, driver `usbvideo` 10.0.26100.
 
 The first results are kept beside the second ones.
 
-**H5, for the first time with a real camera.** Windows' first notice was about the USB device, and the camera itself followed 1050 to 1057 ms later. All notices were matched to this camera, and none was uncertain. The time to the first frame after plugging in, 4.4 s, is much longer than the usual 0.35 s and leaves only 0.6 s to the limit of 5 s. On Windows 10 it was 336 to 346 ms, with the library before its last change. Whether the camera, Windows or the library takes this time was not measured. **It is recorded as passed, with a limited margin.** The Author decided on 2026-12-31 to make no further performance changes before the release.
+**H5, for the first time with a real camera.** Windows' first notice was about the USB device, and the camera itself followed 1050 to 1057 ms later. All notices were matched to this camera, and none was uncertain. The time to the first frame after plugging in, 4.4 s, is much longer than the usual 0.35 s and leaves only 0.6 s to the limit of 5 s. On Windows 10 it was 336 to 346 ms with the library before its last change, and 332 ms with exactly this library in the [short regression](#short-regression-on-windows-10). So the library alone does not explain the 4.4 s. Whether Windows 11, its driver or the PC does was not measured. **It is recorded as passed, with a limited margin.** The Author decided on 2026-12-31 to make no further performance changes before the release.
 
 **The frame rate.** In its usual place, the camera sent nearly all of the 30 pictures it offers, for 30 minutes without a drop. In H3Recovery it sent 15.0. The Author had turned it towards a dimly lit part of the room for that test, as they reported. H6Recovery, four minutes later, reached 95.9 %. So the light is the likely reason for the 15 and 24 fps of earlier runs, which were the same without this library. It was not measured, and the exposure that the camera reports does not show it. Those rates were no fixed limit of the camera.
+
+## Short regression on Windows 10
+
+On the second PC (Windows 10 Pro 22H2, build 19045.7943, driver `usbvideo` 10.0.19041.7940) on 2026-12-31 from 04:58 to about 05:03, run by the Author with `FINAL_TESTS.cmd`. It is the same test kit as on Windows 11 (`77c957bd...`), so also the same library `72a05835...` and `capture_probe` `836c2d9e...`. The kit's checksums were right, every program ended by itself, and no process was left. Only these tests were planned.
+
+| # | Measured | Result |
+|---|---|---|
+| H2 | 21 of 21 captures: first frame 331 to 427 ms, **29.30 to 29.80 fps (97.7 to 99.3 %)**, longest gap 64 ms, stopped after 453 to 500 ms. From round 5 to 20: **0 handles** (265 after every round), -0.05 MB. 3 pictures skipped in all | **Passed** |
+| H4, once | Reported as lost 49 ms after the last frame, `0xC00D3EA2`, stopped after 203 ms | **Passed** |
+| H5, once | Listed 1080 ms after Windows' first notice, first frame 332 ms after the start | **Passed** |
+| H8 | Ten starts and stops in the viewer | Passed, by hand |
+| H11 | Viewer closed while the camera ran: no process left after 10 seconds | Passed, by hand |
+
+- **H2 is now passed on Windows 10.** Before, only the frame rate was missing. No limit and no code was changed in between. The instructions ask for a bright place, but the light of this run was not recorded. So the result fits the light as the reason for the 15 fps of the earlier run, and does not prove it.
+- **H1 and H7 were not repeated here.** Their last result on this PC is from 2026-12-30: not passed, with 78.6 to 79.7 % of the offered rate. They are passed on Windows 11.
+- **H5 with Windows' notices** now works on Windows 10 too. The notice about the USB device came first, and the camera itself followed 1012 ms later.
+- ChatGPT reviewed the results independently and confirmed that all planned tests passed.
+- The PC has Visual Studio, so this is not H12.
+
+The raw files are in `out/final_tests_win10/results_2026-12-31`, with the archive as it came from that PC (SHA-256 `d0fb24af...`). They are not in Git.
 
 ## Second PC, 2026-12-30
 
@@ -131,7 +152,7 @@ Run by the Author with ChatGPT, using the test kit `WebcamInterface-TestKit-1.0.
 | H2 | 20 rounds in one process and one in a new process, all `OK`, 23.46 to 23.95 fps | **Not passed.** Exactly 17 more handles after every round from the second on: 255 from round 5 to 20, limit 10. Memory +0.17 MB, within the limit. Rate 78.2 to 79.8 %, limit 80 %. See "H2: handles" below |
 | H3 | While another program used the camera: `0xC00D3704` with a message within 216 ms, closed. After that program was closed, H1 passed (apart from the rate) | Passed |
 | H4 | Three times: reported as lost 48, 50 and 68 ms after the last frame, `0xC00D3EA2` (`MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED`), stopped after 200 to 237 ms | Passed |
-| H5 | Three times listed again and started in the same process: listed after 15.5, 4.8 and 20.1 s, first frame after 336 to 346 ms | Works 3 of 3 times. **Timing open:** the time starts when the probe asks for the camera to be plugged in, so it includes the Author's own delay. The 15 s limit stays. Since 2026-12-31 the probe measures from Windows' first notice, see [DEVELOPMENT.md](DEVELOPMENT.md#timing-a-returned-camera). Not repeated on this PC yet |
+| H5 | Three times listed again and started in the same process: listed after 15.5, 4.8 and 20.1 s, first frame after 336 to 346 ms | Works 3 of 3 times. **Timing open:** the time starts when the probe asks for the camera to be plugged in, so it includes the Author's own delay. The 15 s limit stays. Since 2026-12-31 the probe measures from Windows' first notice, see [DEVELOPMENT.md](DEVELOPMENT.md#timing-a-returned-camera). Repeated and passed on 2026-12-31, see [above](#short-regression-on-windows-10) |
 | H6 | Camera access switched off: `MFCreateDeviceSource failed (0x80070005)` within 200 ms, no frame. Switched on: H1 passed (apart from the rate) | Passed |
 | H7 | 30 minutes: 43,055 frames, 46 skipped, 23.918 fps, longest gap 96 ms. Memory +0.16 MB and handles +0.5 against minutes 5 to 10 | **Not passed: 79.7 % of the offered rate, limit 80 %.** Everything else met |
 | H8 | Ten starts and stops in the viewer | Passed, by hand |
@@ -258,7 +279,7 @@ The first column decides: the PC still loses handles without the library, and th
 | **Rate** | **14.90 to 14.92 fps, 49.7 % of the offered rate** | 80 % | **Not met, 0 of 21** |
 
 - **The handle loss is resolved for repeated sessions with one capture.** A new capture for every session was not measured. On Windows 10 it should still lose handles.
-- **H2 stays not passed,** because of the rate alone. No limit was changed.
+- **H2 stayed not passed in this run,** because of the rate alone. No limit was changed. It passed later that day, see [Short regression on Windows 10](#short-regression-on-windows-10).
 - **About the rate.** On 2026-12-30 the same test reached 23.5 to 24.0 fps here, in light noted as bright. The light of this run was not recorded. 15 fps is what this camera gives in normal room light, also without this library. The new code is unlikely to be the reason: the evening before, the `library` runs with the **old** library took as long (68 s) and kept the camera on as long in each round (about 2.6 s). `camera_rate_check` was not run beside this test, so this is a conclusion and not a measurement.
 
 The logs are in `out/lifecycle/2026-12-31_013521_Compare_H2_Win10_second_PC`, with the archive as it came from that PC (SHA-256 `241484fb...`). They are not in Git. What remains before a release is in [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md).

@@ -16,6 +16,8 @@ Later on 2026-12-31: The final tests ran on the Windows 11 PC. **H1 to H11 are p
 
 Later on 2026-12-31: The Author decided: a faster webcam is optional for later development and not needed for the Windows 11 release tests. There are no further performance changes before the release. The 4.4 s to the first frame after plugging in are a pass with a limited margin.
 
+Later on 2026-12-31: The short regression ran on the Windows 10 PC with the same files. **H2, H4, H5, H8 and H11 are passed there,** H2 with 97.7 to 99.3 % of the offered rate and no lost handles. ChatGPT confirmed the results. H1 and H7 were not repeated on Windows 10. **H12 is still untested,** and publishing is not decided.
+
 2026-12-29: The eight milestones and decisions D1 to D4 are approved with refinements, which are included here. Milestone 3 does not start before the results of Milestone 2 have been reviewed and approved.
 
 ## 1. Direction
@@ -46,9 +48,9 @@ WebcamInterface is an independent C++20 webcam library with a plain C interface.
 | # | Milestone | Needs | State |
 |---|---|---|---|
 | 1 | Review fixes | | Done, not committed yet |
-| 2 | Real webcam validation on Windows | 1, permission for each camera test | H1 to H7 run on the second PC. H1, H2 and H7 miss the rate limit. The lost handles of H2 are resolved and confirmed with the camera. H5 timing open. See `docs/HARDWARE_TESTS.md` and `docs/RELEASE_CHECKLIST.md` |
+| 2 | Real webcam validation on Windows | 1, permission for each camera test | H1 to H7 passed on Windows 11. On Windows 10, H2 to H6 passed, H1 and H7 narrowly missed the rate limit on 2026-12-30 and were not repeated. See `docs/HARDWARE_TESTS.md` and `docs/RELEASE_CHECKLIST.md` |
 | 3 | Viewer: first window with the test pattern | 2 reviewed and approved | Written, automatic tests pass. Display scaling not judged by eye |
-| 4 | Viewer: cameras, errors and settings | 3 | Written, automatic tests pass. H8, H9 and H11 passed by hand on the second PC, H10 provisional |
+| 4 | Viewer: cameras, errors and settings | 3 | Written, automatic tests pass. H8 to H11 passed by hand on Windows 11. On Windows 10, H8, H9 and H11 passed, H10 provisional |
 | 5 | SDK 1.0 for Windows | 4 | Written, automatic tests pass. H12 (a PC without Visual Studio) not run, not published |
 | 6 | `WebcamInterfaceExample` repository | 5 | Written in a local folder, tests pass, H13 passed. Not on GitHub |
 | 7 | Linux: library with V4L2 | 6 | Written, tested with a virtual camera. No real Linux PC yet |
