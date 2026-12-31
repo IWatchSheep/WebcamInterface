@@ -135,6 +135,10 @@ Starting and stopping Media Foundation, listing, and the library's own threads, 
 
 **Not confirmed, still hypotheses:** which Windows component registers them (perhaps part of the Windows 10 camera path that is loaded with the camera's source), whether the kernel driver plays any part, and whether Windows 11 behaves the same. The library is unchanged. A change, for example keeping Media Foundation started while a capture object exists, needs a review first. H2 stays **not passed** under its unchanged limit.
 
+### H2 on Windows 11, without a camera
+
+On the main PC (Windows 11 Pro, now build 26300) on 2026-12-30, at commit `e521cc6`: the five runs of the `NoCamera` series with the same arguments, as five processes at the same time. All `OK`, and from round 5 to the last +0 handles each: `pattern` 50 rounds, `com-mf` 100, `com-mf` kept started 100, `list` 50, `library-list` 50. This is the same as on Windows 10. Whether a real camera loses handles on Windows 11 is **not measured yet**. The Author confirmed that both PCs were tested with the same camera, the Blackweb BWA22HO004C, so a comparison changes the PC and Windows but not the camera.
+
 ## Commands for the next tests
 
 Each one turns the camera on and needs its own permission. `capture_probe` now also prints the time to the first frame, the share of the offered rate, handles and memory. In a long run it measures handles and memory every 10 seconds, prints them with the rate every minute, and compares the end with minutes 5 to 10, as H7 asks. Too much growth ends in `FAILED`.
